@@ -29,6 +29,8 @@ static const float speeds[4] = { 0.0f, 0.05f, 0.2f, 1.0f };
 static int weather = CLEAR;
 static float cloud = 0.1f, rain = 0, mist = 0, snow = 0, cover = 0, wet = 0;
 static float hold = 60, flash = 0, thunder = 0, cloudx = 0;
+/* Weather-driven breeze: smoothed so foliage and ambience never snap. */
+static float wind_level = 0.22f, wind_gust = 1.0f;
 static unsigned int seed = 12345;
 
 static unsigned char base[H][W][3];
@@ -44,6 +46,16 @@ static int front = 0, lit_row = 0;
 
 static unsigned int rnd(void) { seed ^= seed << 13; seed ^= seed >> 17; seed ^= seed << 5; return seed; }
 static float frnd(void) { return (rnd() & 0xffff) / 65535.0f; }
+
+/* Keep synthesized-audio randomness independent from weather randomness. */
+static unsigned int audio_seed = 0x6D2B79F5u;
+static unsigned int audio_rnd(void) {
+    audio_seed ^= audio_seed << 13;
+    audio_seed ^= audio_seed >> 17;
+    audio_seed ^= audio_seed << 5;
+    return audio_seed;
+}
+static float audio_frnd(void) { return (audio_rnd() & 0xffff) / 65535.0f; }
 static float clampf(float v, float a, float b) { return v < a ? a : v > b ? b : v; }
 static int clampi(int v) { return v < 0 ? 0 : v > 255 ? 255 : v; }
 static C rgb(int r, int g, int b) { C c = { r, g, b }; return c; }
@@ -651,7 +663,7 @@ static void draw_window(void) {
         int d = y - shore;
         for (x = gl; x <= gr; x++) {
             if (!isglass[y][x] || omat[y][x] != O_LAKE) continue;
-            int wob = (int)(sinf(y * 0.9f + t_total * 1.6f + x * 0.05f) * (0.6f + d * 0.04f) * (1 + rain));
+            int wob = (int)(sinf(y * 0.9f + t_total * 1.6f + x * 0.05f) * (0.6f + d * 0.04f) * (1 + rain + wind_level * 0.45f));
             int my = shore - 1 - d * 5 / 2, mx = x + wob;
             if (my < gt) my = gt;
             if (mx < gl) mx = gl;
@@ -814,11 +826,12 @@ static void draw_things(void) {
     rect(43, 188, 113, 191, tint(150, 110, 80), 256);
 
     /* large potted plant */
-    float sw = sinf(t_total * 0.6f) * 1.6f;
+    float sw = sinf(t_total * 0.6f) * 0.8f + wind_level * wind_gust * 3.2f;
     blob(548, 352, 40, 8, tint(30, 22, 18), no, 140);
     for (i = 0; i < 17; i++) {
         float a = i * 2.39996f, rr = 14 + hashf(i, 70) * 24;
-        float lx = 546 + cosf(a) * rr + sw * (1 - (i % 3) * 0.3f), ly = 270 + sinf(a) * rr * 1.25f;
+        float ly = 270 + sinf(a) * rr * 1.25f;
+        float lx = 546 + cosf(a) * rr + sw * (0.35f + (ly - 250) * 0.018f) * (1 - (i % 3) * 0.3f);
         int k;
         for (k = 1; k < 5; k++)
             blob(546 + (lx - 546) * k / 5.0f, 312 + (ly - 312) * k / 5.0f, 1.6f, 1.6f, tint(70, 100, 56), no, 256);
@@ -832,7 +845,9 @@ static void draw_things(void) {
     for (i = 0; i < 16; i++) rect(116 + i / 3, 44 + i, 136 - i / 3, 45 + i, tint(196, 120, 82), 256);
     for (i = 0; i < 34; i++) {
         int strand = i % 4, k = i / 4;
-        float hx = 112 + strand * 9 + sinf(t_total * 0.8f + k * 0.6f + strand) * k * 0.3f + (hashf(i, 80) - 0.5f) * 6;
+        float hx = 112 + strand * 9 + sinf(t_total * 0.8f + k * 0.6f + strand) * k * 0.3f
+                 + sinf(t_total * 0.55f + strand * 0.8f) * wind_level * wind_gust * k * 0.85f
+                 + (hashf(i, 80) - 0.5f) * 6;
         leaf(hx, 46 + k * (8 + strand % 2 * 2), 5, 4, (i % 3) * 10, rim);
     }
 
@@ -868,7 +883,8 @@ static void draw_things(void) {
     blob(326, 384, 9, 3, tint(136, 88, 54), no, 256);
     for (i = 0; i < 40; i++) {
         float k = fmodf(t_total * 0.2f + i / 40.0f, 1.0f);
-        blob(326 + sinf(k * 7 + t_total + i % 2 * 3) * 7 * k, 380 - k * 54, 2 + k * 5, 2 + k * 5,
+        float steam_drift = sinf(t_total * 0.35f + i * 0.2f) * wind_level * wind_gust * 5.0f;
+        blob(326 + sinf(k * 7 + t_total + i % 2 * 3) * 7 * k + steam_drift * k, 380 - k * 54, 2 + k * 5, 2 + k * 5,
              rgb(240, 240, 236), no, (int)(30 * (1 - k)));
     }
 
@@ -1028,13 +1044,22 @@ void scene_update(float dt) {
     t_total += dt;
     hour = fmodf(hour + dt * speeds[speed], 24);
     float k = clampf(dt * 0.22f, 0, 1);
+    /* Wind responds to weather gradually: calm clear air, stronger rain and storm gusts. */
+    {
+        static const float target_wind[NWEATHER] = { 0.20f, 0.34f, 0.62f, 1.0f, 0.26f, 0.72f };
+        float target = target_wind[weather];
+        wind_level += (target - wind_level) * clampf(dt * 0.16f, 0, 1);
+        wind_gust = 0.78f + 0.18f * sinf(t_total * (0.42f + wind_level * 0.7f))
+                    + 0.08f * sinf(t_total * 1.37f + 1.2f);
+        wind_gust = clampf(wind_gust, 0.45f, 1.12f);
+    }
     cloud += (tg_cloud[weather] - cloud) * k;
     rain += (tg_rain[weather] - rain) * k;
     mist += (tg_mist[weather] - mist) * k;
     snow += (tg_snow[weather] - snow) * k;
     /* snow settles over about half a minute and melts more slowly */
     cover = clampf(cover + (weather == SNOW ? dt / 30 : -dt / (rain > 0.3f ? 15 : 60)), 0, 1);
-    cloudx += dt * (5 + rain * 14);
+    cloudx += dt * (5 + rain * 14 + wind_level * 5);
     wet = clampf(wet + (rain > 0.4f ? dt / 8 : -dt / 40), 0, 1.6f);
     hold -= dt;
     if (hold <= 0) next_weather_auto();
@@ -1050,7 +1075,10 @@ static void relight(void) {
     light_rows(H);
 }
 void scene_set(float h, int w) {
-    hour = h; weather = w; cloud = tg_cloud[w]; rain = tg_rain[w]; mist = tg_mist[w]; snow = tg_snow[w];
+    if (w < 0 || w >= NWEATHER) w = CLEAR;
+    hour = fmodf(h, 24.0f);
+    if (hour < 0.0f) hour += 24.0f;
+    weather = w; cloud = tg_cloud[w]; rain = tg_rain[w]; mist = tg_mist[w]; snow = tg_snow[w];
     cover = w == SNOW ? 1 : 0;
     wet = 0;
     hold = 1e9f;
@@ -1068,21 +1096,21 @@ void scene_audio(short *out, int n) {
     int i, j;
     int isday = hour > 5.8f && hour < 18, night = hour > 19 || hour < 4.8f;
     for (i = 0; i < n; i++, clk++) {
-        float white = frnd() * 2 - 1;
+        float white = audio_frnd() * 2 - 1;
         lp += (white - lp) * 0.28f;
         lp2 += (white - lp2) * 0.02f;
         brown = brown * 0.995f + white * 0.04f;
         static float wind = 0;
         wind += (white * (0.5f + 0.5f * sinf(2 * PI * (clk % (RATE * 7)) / (RATE * 7))) - wind) * 0.035f;
-        float s = wind * snow * 5200 + lp * rain * 2600 + lp2 * 500 + brown * (thunder > 0 ? thunder : 0) * 4200;
-        if (rain > 0.1f && (rnd() & 1023) == 0) s += white * 2500 * rain;
+        float s = wind * (snow * 0.60f + wind_level * 0.34f) * 2600 + lp * rain * 2600 + lp2 * 500 + brown * (thunder > 0 ? thunder : 0) * 4200;
+        if (rain > 0.1f && (audio_rnd() & 1023) == 0) s += white * 2500 * rain;
         /* slow pad chords, fading in and out every 9 seconds */
         unsigned int len = RATE * 9, pos = clk % len;
         const float *c = chord[(clk / len) & 3];
         float env = sinf(PI * pos / len);
         for (j = 0; j < 3; j++) { ph[j] += c[j] / RATE; if (ph[j] >= 1) ph[j] -= 1; s += sinf(2 * PI * ph[j]) * env * 620; }
         /* birds by day */
-        if (bird <= 0 && isday && rain < 0.1f && snow < 0.1f && rnd() % (RATE * 4) == 0) { bird = 3 + rnd() % 4; bt = 0; bfreq = 2300 + frnd() * 1400; }
+        if (bird <= 0 && isday && rain < 0.1f && snow < 0.1f && audio_rnd() % (RATE * 4) == 0) { bird = 3 + audio_rnd() % 4; bt = 0; bfreq = 2300 + audio_frnd() * 1400; }
         if (bird > 0) {
             float u = bt / (RATE * 0.09f);
             if (u < 1) { bph += bfreq * (1 + 0.3f * u) / RATE; if (bph >= 1) bph -= 1; s += sinf(2 * PI * bph) * sinf(PI * u) * 1500; }

@@ -56,6 +56,7 @@ int main(void) {
     GSTEXTURE tex;
     unsigned int last_buttons = 0;
     int sound, held = 0;
+    float repeat_timer = 0.0f;
     u64 prev;
 
     SifInitRpc(0);
@@ -66,6 +67,9 @@ int main(void) {
     sound = audio_init();
 
     gs = gsKit_init_global();
+    if (!gs) {
+        for (;;) SleepThread();
+    }
     gs->Mode = GS_MODE_NTSC;
     gs->Interlace = GS_INTERLACED;
     gs->Field = GS_FIELD;
@@ -87,6 +91,9 @@ int main(void) {
     tex.Filter = GS_FILTER_NEAREST;
     tex.Clut = NULL; tex.VramClut = 0; tex.Delayed = 0;
     tex.Mem = memalign(128, gsKit_texture_size_ee(W, H, GS_PSM_CT32));
+    if (!tex.Mem) {
+        for (;;) SleepThread();
+    }
     gsKit_setup_tbw(&tex);
     tex.Vram = gsKit_vram_alloc(gs, gsKit_texture_size(W, H, GS_PSM_CT32), GSKIT_ALLOC_USERBUFFER);
 
@@ -109,9 +116,21 @@ int main(void) {
             if (hit & PAD_DOWN) scene_speed(-1);
             if (hit & PAD_TRIANGLE) scene_toggle_clock();
             if (b & (PAD_LEFT | PAD_RIGHT)) {
-                if (!held || held > 10) scene_skip((b & PAD_RIGHT) ? 0.17f : -0.17f);
+                if (!held) {
+                    scene_skip((b & PAD_RIGHT) ? 0.17f : -0.17f);
+                    repeat_timer = 0.35f;
+                } else {
+                    repeat_timer -= dt;
+                    if (repeat_timer <= 0.0f) {
+                        scene_skip((b & PAD_RIGHT) ? 0.17f : -0.17f);
+                        repeat_timer = 0.12f;
+                    }
+                }
                 held++;
-            } else held = 0;
+            } else {
+                held = 0;
+                repeat_timer = 0.0f;
+            }
         }
 
         scene_update(dt);
