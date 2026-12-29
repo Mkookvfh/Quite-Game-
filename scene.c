@@ -657,6 +657,24 @@ static void draw_window(void) {
             }
             gput(x, y, body, (int)(cov * a));
         }
+    /* distant birds: small gliding silhouettes, visible in calm daylight */
+    if (E.day > 0.25f && cloud < 0.78f && rain < 0.1f && snow < 0.1f) {
+        C birdc = mix(rgb(34, 42, 58), low, 0.18f);
+        for (i = 0; i < 5; i++) {
+            float travel = fmodf(t_total * (5.0f + i * 0.65f) + i * (ww + 17) / 5.0f, ww + 42.0f);
+            int bx = gl - 21 + (int)travel;
+            int by = gt + (int)(wh * (0.20f + 0.11f * (i % 3))
+                     + sinf(t_total * 0.8f + i * 2.1f) * 2.5f);
+            int span = 3 + (i % 2);
+            if (bx < gl + 2 || bx > gr - 2 || by < gt + 2 || by > gb - 2) continue;
+            if (omat[by][bx] != O_SKY) continue;
+            for (j2 = 1; j2 <= span; j2++) {
+                int ly = by - j2 / 2;
+                if (omat[ly][bx - j2] == O_SKY) gput(bx - j2, ly, birdc, 190);
+                if (omat[ly][bx + j2] == O_SKY) gput(bx + j2, ly, birdc, 190);
+            }
+        }
+    }
     /* lake: mirror of what is above, broken by slow ripples */
     for (y = shore; y <= gb; y++) {
         int d = y - shore;
