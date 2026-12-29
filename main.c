@@ -93,6 +93,11 @@ int main(void) {
     if (!tex.Mem) return 1;
     gsKit_setup_tbw(&tex);
     tex.Vram = gsKit_vram_alloc(gs, gsKit_texture_size(W, H, GS_PSM_CT32), GSKIT_ALLOC_USERBUFFER);
+    if (tex.Vram == GSKIT_ALLOC_ERROR) {
+        free(tex.Mem);
+        tex.Mem = NULL;
+        return 1;
+    }
 
     scene_init();
     prev = GetTimerSystemTime();
