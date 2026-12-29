@@ -2,7 +2,7 @@ EE_BIN = sunroom.elf
 EE_OBJS = main.o scene.o audsrv_irx.o
 EE_INCS = -I$(GSKIT)/include
 EE_LDFLAGS = -L$(GSKIT)/lib
-EE_LIBS = -lgskit -ldmakit -lpad -laudsrv -lpatches -lm
+EE_LIBS = -lgskit -ldmakit -lpad -laudsrv -lpatches -lcdvd -lm
 
 all: $(EE_BIN)
 
