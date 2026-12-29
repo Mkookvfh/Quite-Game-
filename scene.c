@@ -28,6 +28,9 @@ static int speed = 1, show_clock = 1;
 /* 0 = real-date AUTO, 1 = force ON, 2 = force OFF. */
 static int holiday_mode = 0, holiday_date_valid = 0;
 static int holiday_month = 0, holiday_day = 0, holiday_active = 0;
+/* Cat care: Circle first fills food, then water. Progress persists for this session. */
+static int cat_food_done = 0, cat_water_done = 0, cat_care_action = 0;
+static float cat_care_timer = 0.0f;
 static const float speeds[4] = { 0.0f, 0.05f, 0.2f, 1.0f };
 static int weather = CLEAR;
 static float cloud = 0.1f, rain = 0, mist = 0, snow = 0, cover = 0, wet = 0;
@@ -946,29 +949,80 @@ static void draw_things(void) {
              rgb(240, 240, 236), no, (int)(30 * (1 - k)));
     }
 
-    /* sleeping cat */
-    float br = sinf(t_total * 1.6f) * 1.3f;
-    C fur = tint(232, 158, 82), dk = tint(176, 102, 50), cream = tint(246, 228, 200);
-    blob(428, 394, 48, 10, tint(30, 20, 18), no, 130);
-    blob(432, 378 - br, 40, 23 + br, fur, rim, 256);
-    for (i = -1; i <= 2; i++) blob(434 + i * 12, 361 - br * 2 + i * i, 3, 9, dk, no, 210);
-    blob(399, 381, 19, 16, fur, rim, 256);
-    for (i = 0; i < 12; i++) {
-        rect(385 + i * 0.5f, 360 + i, 386 + i * 1.3f, 361 + i, i < 4 ? dk : fur, 256);
-        rect(413 - i * 1.3f, 360 + i, 414 - i * 0.5f, 361 + i, i < 4 ? dk : fur, 256);
+    /* Living cat: autonomous daily routine plus gentle care interactions. */
+    {
+        float phase = fmodf(t_total, 180.0f);
+        float cx = 428.0f, cy = 378.0f, bob = sinf(t_total * 1.7f) * 1.2f;
+        int pose = 0; /* 0 sleep, 1 stretch, 2 walk, 3 groom, 4 watch */
+        if (cat_care_timer > 0.0f) {
+            pose = cat_care_action == 1 ? 5 : cat_care_action == 2 ? 6 : 2;
+            cx = cat_care_action == 1 ? 468.0f : cat_care_action == 2 ? 500.0f : 450.0f;
+            cy = 378.0f;
+        } else if (phase < 42.0f) pose = 0;
+        else if (phase < 52.0f) pose = 1;
+        else if (phase < 92.0f) { pose = 2; cx = 428.0f + (phase - 52.0f) * 2.1f; }
+        else if (phase < 120.0f) { pose = 3; cx = 512.0f; }
+        else if (phase < 154.0f) { pose = 4; cx = 548.0f; cy = 315.0f; }
+        else { pose = 2; cx = 548.0f - (phase - 154.0f) * 2.0f; }
+        /* Food and water stations are always visible; filled bowls change after care. */
+        blob(468, 411, 13, 4, tint(30, 20, 18), no, 110);
+        blob(468, 408, 11, 4, tint(176, 116, 72), rim, 256);
+        blob(468, 406, 8, 2, cat_food_done ? tint(150, 112, 78) : tint(220, 178, 102), no, 240);
+        blob(500, 411, 13, 4, tint(30, 20, 18), no, 110);
+        blob(500, 408, 11, 4, tint(132, 164, 174), rim, 256);
+        blob(500, 406, 7, 2, cat_water_done ? tint(86, 112, 118) : rgb(164, 214, 232), no, 240);
+
+        C fur = tint(232, 158, 82), dk = tint(176, 102, 50), cream = tint(246, 228, 200);
+        float tail = sinf(t_total * 1.2f) * 7.0f;
+        blob(cx, cy + 16, 43, 8, tint(30, 20, 18), no, 110);
+        if (pose == 0 || pose == 3 || pose == 5 || pose == 6) {
+            float breathe = sinf(t_total * 1.6f) * 1.3f;
+            blob(cx + 4, cy, 39, 22 + breathe, fur, rim, 256);
+            blob(cx - 28, cy + 2, 18, 15, fur, rim, 256);
+            for (i = -1; i <= 2; i++) blob(cx - 8 + i * 12, cy - 17 - breathe, 3, 8, dk, no, 210);
+            for (i = 0; i < 10; i++) {
+                rect(cx - 43 + i * 0.5f, cy - 19 + i, cx - 42 + i * 1.3f, cy - 18 + i, i < 4 ? dk : fur, 256);
+                rect(cx - 15 - i * 1.3f, cy - 19 + i, cx - 14 - i * 0.5f, cy - 18 + i, i < 4 ? dk : fur, 256);
+            }
+            blob(cx - 29, cy + 10, 9, 6, cream, no, 256);
+            if (pose == 0) {
+                for (i = -5; i <= 5; i++) {
+                    put(cx - 37 + i, cy + 1 - i * i / 12, tint(70, 36, 26), 256);
+                    put(cx - 19 + i, cy + 1 - i * i / 12, tint(70, 36, 26), 256);
+                }
+            } else {
+                blob(cx - 38, cy + 1, 2.2f, 2.2f, rgb(120, 190, 112), no, 256);
+                blob(cx - 20, cy + 1, 2.2f, 2.2f, rgb(120, 190, 112), no, 256);
+            }
+            blob(cx - 29, cy + 7, 2.4f, 1.8f, tint(190, 90, 90), no, 256);
+            for (i = 0; i < 38; i++) {
+                float k = i / 37.0f;
+                blob(cx + 42 - k * 48, cy + 10 + sinf(k * PI) * 8 + tail * k, 5.5f - k, 5 - k,
+                     (i / 6) % 2 ? dk : fur, no, 256);
+            }
+            if (pose == 5) { /* eating */ blob(cx - 30, cy + 10, 4, 3, tint(190, 90, 90), no, 256); }
+            if (pose == 6) { /* drinking */ blob(cx - 30, cy + 13, 3, 2, rgb(164, 214, 232), no, 256); }
+        } else {
+            float step = pose == 2 ? sinf(t_total * 8.0f) * 5.0f : 0;
+            blob(cx, cy - 2 + bob, 22, 28, fur, rim, 256);
+            blob(cx - 13, cy - 26 + bob, 16, 16, fur, rim, 256);
+            blob(cx - 24, cy - 39 + bob, 6, 10, dk, no, 256);
+            blob(cx - 4, cy - 40 + bob, 6, 10, dk, no, 256);
+            blob(cx - 18, cy - 27 + bob, 2, 2, rgb(120, 190, 112), no, 256);
+            blob(cx - 7, cy - 27 + bob, 2, 2, rgb(120, 190, 112), no, 256);
+            blob(cx - 12, cy - 21 + bob, 2, 1.8f, tint(190, 90, 90), no, 256);
+            limb(cx - 10, cy + 17, cx - 12 + step, cy + 28, 4, 3);
+            limb(cx + 8, cy + 17, cx + 10 - step, cy + 28, 4, 3);
+            for (i = 0; i < 24; i++) {
+                float k = i / 23.0f;
+                blob(cx + 17 + k * 27, cy + 3 + sinf(k * PI) * 9 + tail * k, 5 - k * 2, 4 - k * 2,
+                     (i / 5) % 2 ? dk : fur, no, 256);
+            }
+        }
+        /* Small task markers: food and water glow when the player has cared for them. */
+        if (cat_food_done) blob(468, 397, 3, 3, rgb(128, 218, 132), no, 256);
+        if (cat_water_done) blob(500, 397, 3, 3, rgb(128, 218, 132), no, 256);
     }
-    blob(398, 389, 9, 6, cream, no, 256);
-    for (i = -5; i <= 5; i++) { /* closed eyes */
-        put(390 + i, 380 - i * i / 12 + 2, tint(70, 36, 26), 256);
-        put(408 + i, 380 - i * i / 12 + 2, tint(70, 36, 26), 256);
-    }
-    blob(398, 386, 2.4f, 1.8f, tint(190, 90, 90), no, 256);
-    for (i = 0; i < 46; i++) {
-        float k = i / 45.0f;
-        blob(470 - k * 54, 388 + sinf(k * PI) * 9 + (k > 0.8f ? sinf(t_total * 0.9f) * (k - 0.8f) * 14 : 0), 6 - k, 5.5f - k,
-             k > 0.85f ? cream : (i / 6) % 2 ? dk : fur, no, 256);
-    }
-    blob(412, 397, 9, 5, cream, no, 256);
 
     /* string lights along the curtain rod */
     for (i = 0; i < 22; i++) {
@@ -1153,9 +1207,16 @@ void scene_next_weather(void) { weather = (weather + 1) % NWEATHER; hold = 90; }
 void scene_skip(float h) { hour = fmodf(hour + h + 24, 24); }
 void scene_speed(int d) { speed += d; if (speed < 0) speed = 0; if (speed > 3) speed = 3; }
 void scene_toggle_clock(void) { show_clock = !show_clock; }
+void scene_cat_interact(void) {
+    if (!cat_food_done) { cat_food_done = 1; cat_care_action = 1; }
+    else if (!cat_water_done) { cat_water_done = 1; cat_care_action = 2; }
+    else { cat_food_done = 0; cat_water_done = 0; cat_care_action = 3; }
+    cat_care_timer = 7.0f;
+}
 
 void scene_update(float dt) {
     t_total += dt;
+    if (cat_care_timer > 0.0f) cat_care_timer = fmaxf(0.0f, cat_care_timer - dt);
     hour = fmodf(hour + dt * speeds[speed], 24);
     float k = clampf(dt * 0.22f, 0, 1);
     cloud += (tg_cloud[weather] - cloud) * k;
