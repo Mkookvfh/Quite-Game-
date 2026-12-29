@@ -1081,7 +1081,7 @@ void scene_audio(short *out, int n) {
     int i, j;
     int isday = hour > 5.8f && hour < 18, night = hour > 19 || hour < 4.8f;
     for (i = 0; i < n; i++, clk++) {
-        float white = audio_faudio_rnd() * 2 - 1;
+        float white = audio_frnd() * 2 - 1;
         lp += (white - lp) * 0.28f;
         lp2 += (white - lp2) * 0.02f;
         brown = brown * 0.995f + white * 0.04f;
@@ -1095,7 +1095,7 @@ void scene_audio(short *out, int n) {
         float env = sinf(PI * pos / len);
         for (j = 0; j < 3; j++) { ph[j] += c[j] / RATE; if (ph[j] >= 1) ph[j] -= 1; s += sinf(2 * PI * ph[j]) * env * 620; }
         /* birds by day */
-        if (bird <= 0 && isday && rain < 0.1f && snow < 0.1f && audio_rnd() % (RATE * 4) == 0) { bird = 3 + audio_rnd() % 4; bt = 0; bfreq = 2300 + audio_faudio_rnd() * 1400; }
+        if (bird <= 0 && isday && rain < 0.1f && snow < 0.1f && audio_rnd() % (RATE * 4) == 0) { bird = 3 + audio_rnd() % 4; bt = 0; bfreq = 2300 + audio_frnd() * 1400; }
         if (bird > 0) {
             float u = bt / (RATE * 0.09f);
             if (u < 1) { bph += bfreq * (1 + 0.3f * u) / RATE; if (bph >= 1) bph -= 1; s += sinf(2 * PI * bph) * sinf(PI * u) * 1500; }
