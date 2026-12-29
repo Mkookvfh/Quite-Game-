@@ -1,0 +1,4 @@
+*.o
+audsrv_irx.c
+host
+preview.raw
