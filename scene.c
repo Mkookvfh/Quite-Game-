@@ -44,6 +44,16 @@ static int front = 0, lit_row = 0;
 
 static unsigned int rnd(void) { seed ^= seed << 13; seed ^= seed >> 17; seed ^= seed << 5; return seed; }
 static float frnd(void) { return (rnd() & 0xffff) / 65535.0f; }
+
+/* Keep synthesized-audio randomness independent from weather randomness. */
+static unsigned int audio_seed = 0x6D2B79F5u;
+static unsigned int audio_rnd(void) {
+    audio_seed ^= audio_seed << 13;
+    audio_seed ^= audio_seed >> 17;
+    audio_seed ^= audio_seed << 5;
+    return audio_seed;
+}
+static float audio_frnd(void) { return (audio_rnd() & 0xffff) / 65535.0f; }
 static float clampf(float v, float a, float b) { return v < a ? a : v > b ? b : v; }
 static int clampi(int v) { return v < 0 ? 0 : v > 255 ? 255 : v; }
 static C rgb(int r, int g, int b) { C c = { r, g, b }; return c; }
@@ -1050,7 +1060,10 @@ static void relight(void) {
     light_rows(H);
 }
 void scene_set(float h, int w) {
-    hour = h; weather = w; cloud = tg_cloud[w]; rain = tg_rain[w]; mist = tg_mist[w]; snow = tg_snow[w];
+    if (w < 0 || w >= NWEATHER) w = CLEAR;
+    hour = fmodf(h, 24.0f);
+    if (hour < 0.0f) hour += 24.0f;
+    weather = w; cloud = tg_cloud[w]; rain = tg_rain[w]; mist = tg_mist[w]; snow = tg_snow[w];
     cover = w == SNOW ? 1 : 0;
     wet = 0;
     hold = 1e9f;
@@ -1068,21 +1081,21 @@ void scene_audio(short *out, int n) {
     int i, j;
     int isday = hour > 5.8f && hour < 18, night = hour > 19 || hour < 4.8f;
     for (i = 0; i < n; i++, clk++) {
-        float white = frnd() * 2 - 1;
+        float white = audio_faudio_rnd() * 2 - 1;
         lp += (white - lp) * 0.28f;
         lp2 += (white - lp2) * 0.02f;
         brown = brown * 0.995f + white * 0.04f;
         static float wind = 0;
         wind += (white * (0.5f + 0.5f * sinf(2 * PI * (clk % (RATE * 7)) / (RATE * 7))) - wind) * 0.035f;
         float s = wind * snow * 5200 + lp * rain * 2600 + lp2 * 500 + brown * (thunder > 0 ? thunder : 0) * 4200;
-        if (rain > 0.1f && (rnd() & 1023) == 0) s += white * 2500 * rain;
+        if (rain > 0.1f && (audio_rnd() & 1023) == 0) s += white * 2500 * rain;
         /* slow pad chords, fading in and out every 9 seconds */
         unsigned int len = RATE * 9, pos = clk % len;
         const float *c = chord[(clk / len) & 3];
         float env = sinf(PI * pos / len);
         for (j = 0; j < 3; j++) { ph[j] += c[j] / RATE; if (ph[j] >= 1) ph[j] -= 1; s += sinf(2 * PI * ph[j]) * env * 620; }
         /* birds by day */
-        if (bird <= 0 && isday && rain < 0.1f && snow < 0.1f && rnd() % (RATE * 4) == 0) { bird = 3 + rnd() % 4; bt = 0; bfreq = 2300 + frnd() * 1400; }
+        if (bird <= 0 && isday && rain < 0.1f && snow < 0.1f && audio_rnd() % (RATE * 4) == 0) { bird = 3 + audio_rnd() % 4; bt = 0; bfreq = 2300 + audio_faudio_rnd() * 1400; }
         if (bird > 0) {
             float u = bt / (RATE * 0.09f);
             if (u < 1) { bph += bfreq * (1 + 0.3f * u) / RATE; if (bph >= 1) bph -= 1; s += sinf(2 * PI * bph) * sinf(PI * u) * 1500; }
