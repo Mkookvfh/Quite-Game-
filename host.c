@@ -28,7 +28,7 @@ static void add_glows(void) { /* software stand-in for the GS blend */
 }
 
 int main(void) {
-    static const float hs[6] = { 9.3f, 17.2f, 10.5f, 22.5f, 14.0f, 6.5f };
+    static const float hs[6] = { 9.3f, 17.3f, 10.5f, 22.5f, 14.0f, 6.5f };
     static const int ws[6] = { CLEAR, CLEAR, SNOW, SNOW, RAIN, MIST };
     int i, j;
     scene_init();

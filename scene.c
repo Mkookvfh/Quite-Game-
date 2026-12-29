@@ -1,5 +1,6 @@
 /* Sunroom: a quiet room, a window, and a day going by. */
 #include <math.h>
+#include <stdlib.h>
 #include <string.h>
 #include "scene.h"
 
@@ -9,10 +10,10 @@
 #define EYE 1.25f
 #define ZB 4.0f
 #define XS 2.5f
-#define WX 1.25f
-#define WY0 0.68f
-#define WY1 2.28f
-#define MULY 1.62f
+#define WX 1.55f
+#define WY0 0.66f
+#define WY1 2.36f
+#define MULY 1.70f
 /* window rectangle on screen */
 #define GL ((int)(W / 2 - WX * FOC / ZB))
 #define GR ((int)(W / 2 + WX * FOC / ZB))
@@ -20,20 +21,23 @@
 #define GB ((int)(HOR - (WY0 - EYE) * FOC / ZB))
 
 typedef struct { int r, g, b; } C;
-enum { O_SKY, O_FAR, O_MID, O_LAKE, O_SHORE, O_PINE };
+enum { O_SKY, O_FAR, O_MID, O_HILL, O_LAKE, O_SHORE, O_PINE, O_BARK, O_BLOSSOM, O_FLOWER, O_CABIN, O_ROOF, O_LAMP, NMAT };
 
 static float hour = 7.0f, t_total = 0;
 static int speed = 1, show_clock = 1;
 static const float speeds[4] = { 0.0f, 0.05f, 0.2f, 1.0f };
 static int weather = CLEAR;
-static float cloud = 0.1f, rain = 0, mist = 0, snow = 0, cover = 0;
+static float cloud = 0.1f, rain = 0, mist = 0, snow = 0, cover = 0, wet = 0;
 static float hold = 60, flash = 0, thunder = 0, cloudx = 0;
 static unsigned int seed = 12345;
 
 static unsigned char base[H][W][3];
 static unsigned char isglass[H][W], kind[H][W]; /* kind: 0 wall, 1 floor, 2 side, 3 frame/cloth */
 static unsigned char glowmap[H][W];
-static unsigned char omat[H][W], oshade[H][W], osnow[H][W];
+/* the view is stored anti-aliased: two materials per pixel and their mix */
+typedef struct { unsigned char m, slope, snow, haze; } Texel;
+static Texel va[H][W], vb[H][W];
+static unsigned char vmix[H][W], omat[H][W];
 static unsigned char noise[128][512];
 static unsigned int litbuf[2][H][W];
 static int front = 0, lit_row = 0;
@@ -142,19 +146,19 @@ static void build_room(void) {
                 }
                 /* linen curtains */
                 float w = 0.34f - 0.12f * clampf(1 - fabsf(Y - 1.1f) * 2.2f, 0, 1); /* tied back */
-                if (ax > WX + 0.34f - w - 0.04f && ax < WX + 0.40f && Y > 0.30f && Y < 2.46f) {
+                if (ax > WX + 0.34f - w - 0.04f && ax < WX + 0.36f && Y > 0.30f && Y < 2.54f) {
                     float fold = sinf((ax - WX) / w * 17.0f);
                     c = rgb(200 + (int)(fold * 30), 172 + (int)(fold * 29), 138 + (int)(fold * 25));
                     if (fabsf(Y - 1.1f) < 0.035f) c = rgb(150, 82, 66);
                     isglass[y][x] = 0; kind[y][x] = 3; ao = 1;
                 }
-                if (ax < WX + 0.52f && Y > 2.44f && Y < 2.49f) { c = Y > 2.47f ? rgb(150, 112, 80) : rgb(86, 62, 44); kind[y][x] = 3; ao = 1; }
+                if (ax < WX + 0.52f && Y > 2.52f && Y < 2.57f) { c = Y > 2.55f ? rgb(150, 112, 80) : rgb(86, 62, 44); kind[y][x] = 3; ao = 1; }
                 /* shelf with books, and a small picture */
-                if (X > 1.82f && X < 2.44f) {
+                if (X > 1.98f && X < 2.47f) {
                     if (Y > 1.66f && Y < 1.71f) { c = rgb(140, 96, 62); kind[y][x] = 3; }
                     if (Y > 1.62f && Y <= 1.66f) ao *= 0.7f;
-                    int b = (int)((X - 1.86f) / 0.055f);
-                    if (b >= 0 && b < 9 && Y >= 1.71f && Y < 1.92f + 0.12f * hashf(b, 9) && fmodf(X - 1.86f, 0.055f) > 0.008f) {
+                    int b = (int)((X - 2.00f) / 0.052f);
+                    if (b >= 0 && b < 8 && Y >= 1.71f && Y < 1.92f + 0.12f * hashf(b, 9) && fmodf(X - 2.00f, 0.052f) > 0.008f) {
                         static const unsigned char bk[5][3] = { {160,70,62}, {72,104,122}, {198,164,96}, {92,122,86}, {214,204,184} };
                         int k = (int)(hashf(b, 4) * 4.99f);
                         c = rgb(bk[k][0], bk[k][1], bk[k][2]);
@@ -162,11 +166,11 @@ static void build_room(void) {
                         kind[y][x] = 3;
                     }
                 }
-                if (X > -2.35f && X < -1.78f && Y > 1.62f && Y < 2.12f) {
+                if (X > -2.47f && X < -1.98f && Y > 1.62f && Y < 2.12f) {
                     c = rgb(120, 82, 54);
-                    if (X > -2.31f && X < -1.82f && Y > 1.66f && Y < 2.08f) {
+                    if (X > -2.43f && X < -2.02f && Y > 1.66f && Y < 2.08f) {
                         c = mix(rgb(244, 190, 150), rgb(150, 180, 200), (Y - 1.66f) * 2.4f);
-                        float d = (X + 1.96f) * (X + 1.96f) + (Y - 1.93f) * (Y - 1.93f);
+                        float d = (X + 2.13f) * (X + 2.13f) + (Y - 1.93f) * (Y - 1.93f);
                         if (d < 0.0045f) c = rgb(252, 232, 180);
                         if (Y < 1.82f + 0.06f * sinf(X * 11)) c = rgb(104, 132, 112);
                         if (Y < 1.74f + 0.04f * sinf(X * 17 + 1)) c = rgb(72, 96, 86);
@@ -184,63 +188,197 @@ static void build_room(void) {
         }
 }
 
-/* the view: snow-capped mountains, a lake, a pine shore */
-static void pine(int cx, int foot, int h) {
-    int x, y;
-    for (y = foot - h; y <= foot; y++) {
-        float k = (float)(y - (foot - h)) / h;
-        float tier = fmodf(k * 4.0f, 1.0f);
-        int hw = (int)(h * 0.26f * (k * 0.75f + tier * 0.35f)) + 1;
-        for (x = cx - hw; x <= cx + hw; x++) {
-            if (x < 0 || x >= W || y < 0 || y >= H) continue;
-            omat[y][x] = O_PINE;
-            oshade[y][x] = (unsigned char)(x < cx ? 150 + hashf(x, y) * 50 : 90 + hashf(x, y) * 40);
-            osnow[y][x] = (unsigned char)(clampf((tier - 0.35f) * 2.2f + hashf(x / 2, y) * 0.5f - 0.2f, 0, 1) * 255);
+/* the view, painted once at double resolution */
+#define SW 340
+#define SH 190
+static Texel big[SH * 2][SW * 2];
+static int vw, vh; /* size of the painted area */
+
+static void dab(int x, int y, int m, float slope, float snw, float haze) {
+    if (x < 0 || y < 0 || x >= vw || y >= vh) return;
+    Texel *t = &big[y][x];
+    t->m = m;
+    t->slope = (unsigned char)clampf(128 + slope * 127, 0, 255);
+    t->snow = (unsigned char)clampf(snw * 255, 0, 255);
+    t->haze = (unsigned char)clampf(haze * 255, 0, 255);
+}
+static float fbm(float x, float y) {
+    return vnoise(x, y, 0) * 0.55f + vnoise(x * 2.1f, y * 2.1f, 0) * 0.28f + vnoise(x * 4.3f, y * 4.3f, 0) * 0.17f;
+}
+/* a mountain range: peaks with spurs, gullies lit from one side, snow in the hollows */
+typedef struct { float x, h, w; } Peak;
+static void range(int m, const Peak *pk, int np, float baseline, float rough, float snowline, float haze) {
+    int x, y, i;
+    for (x = 0; x < vw; x++) {
+        float best = 0, side = 0;
+        for (i = 0; i < np; i++) {
+            float d = (x - pk[i].x * vw) / (pk[i].w * vw);
+            float h = pk[i].h * vh * (1 - powf(fabsf(d), 0.85f));
+            if (h > best) { best = h; side = d; }
+        }
+        float top = baseline - best - (fbm(x * 0.035f, m * 7.0f) - 0.5f) * rough - (fbm(x * 0.14f, m * 3.0f) - 0.5f) * rough * 0.35f;
+        for (y = (int)top; y < baseline + 2; y++) {
+            float depth = (y - top) / (baseline - top + 1);
+            /* spurs run down and away from the summit */
+            float u = x * 0.045f - (side < 0 ? -1 : 1) * y * 0.035f
+                      + (fbm(x * 0.05f, y * 0.06f) - 0.5f) * 0.55f;
+            float ridge = 1 - fabsf(fbm(u * 1.6f, y * 0.012f + m) * 2 - 1);
+            float ridge2 = 1 - fabsf(fbm(u * 1.6f + 0.22f, y * 0.012f + m) * 2 - 1);
+            float face = clampf((ridge2 - ridge) * 4.5f + side * 1.3f + (fbm(x * 0.22f, y * 0.22f) - 0.5f) * 0.8f, -1, 1);
+            float cap = snowline + (fbm(u * 3.0f, y * 0.05f) - 0.5f) * 0.55f + (ridge - 0.6f) * 0.35f;
+            float snw = clampf((cap - depth) * 7.0f, 0, 1);
+            if (snowline <= 0) snw = 0.35f + fbm(x * 0.06f, y * 0.12f) * 0.65f;
+            dab(x, y, m, face, snw, haze + depth * depth * 0.38f);
         }
     }
 }
-static void build_view(void) {
-    int x, y, i;
-    int gl = GL, gr = GR, gt = GT, gb = GB, hgt = gb - gt;
-    int shore = gb - hgt * 24 / 100; /* lake's far edge */
-    for (x = gl; x <= gr; x++) {
-        float fx = (x - gl) / (float)(gr - gl);
-        float far = shore - hgt * (0.20f + 0.30f * expf(-(fx - 0.30f) * (fx - 0.30f) * 22) + 0.17f * expf(-(fx - 0.82f) * (fx - 0.82f) * 40))
-                    + (vnoise(x * 0.07f, 1, 0) - 0.5f) * 14 + (vnoise(x * 0.25f, 2, 0) - 0.5f) * 4;
-        float mid = shore - hgt * (0.07f + 0.13f * vnoise(x * 0.022f, 7, 0)) + (vnoise(x * 0.3f, 3, 0) - 0.5f) * 5;
-        for (y = gt; y <= gb; y++) {
-            omat[y][x] = O_SKY; oshade[y][x] = 0; osnow[y][x] = 0;
-            if (y >= far) {
-                float ridge = vnoise((x + (y - far) * 0.7f) * 0.09f, y * 0.02f, 0);
-                omat[y][x] = O_FAR;
-                oshade[y][x] = (unsigned char)(90 + ridge * 160);
-                float cap = far + hgt * 0.13f + (ridge - 0.5f) * 30;
-                osnow[y][x] = y < cap ? 255 : (unsigned char)(clampf(1 - (y - cap) / 30.0f, 0, 1) * 180);
-            }
-            if (y >= mid) {
-                omat[y][x] = O_MID;
-                oshade[y][x] = (unsigned char)(110 + vnoise(x * 0.35f, y * 0.2f, 0) * 110);
-                osnow[y][x] = (unsigned char)(60 + vnoise(x * 0.12f, y * 0.18f, 0) * 195);
-            }
-            if (y >= shore) { omat[y][x] = O_LAKE; oshade[y][x] = 0; osnow[y][x] = 0; }
-            float land = gb - hgt * (0.02f + 0.12f * expf(-fx * fx * 10) + 0.10f * expf(-(fx - 1) * (fx - 1) * 14));
-            if (y >= land) {
-                omat[y][x] = O_SHORE;
-                oshade[y][x] = (unsigned char)(120 + hashf(x, y) * 60 - (y - land));
-                osnow[y][x] = 255;
-            }
+/* snow == -1 marks "keeps none of its own": real snow comes from the weather */
+static void pine(float cx, float foot, float h, float haze) {
+    int x, y;
+    float top = foot - h;
+    for (y = (int)(foot - h * 0.12f); y < foot + 1; y++)
+        for (x = (int)(cx - h * 0.025f - 1); x <= (int)(cx + h * 0.025f + 1); x++) dab(x, y, O_BARK, x < cx ? 0.4f : -0.4f, 0, haze);
+    for (y = (int)top; y < foot - h * 0.06f; y++) {
+        float k = (y - top) / h;
+        float tiers = 9.0f;
+        for (x = (int)(cx - h * 0.3f); x <= (int)(cx + h * 0.3f); x++) {
+            float d = (x - cx) / (h * 0.27f * k + 1.2f);
+            if (fabsf(d) > 1.25f) continue;
+            /* boughs droop toward their tips */
+            float t = fmodf(k * tiers - fabsf(d) * 0.75f + vnoise(x * 0.11f, cx, 0) * 0.35f + 4, 1.0f);
+            float edge = 0.42f + t * 0.62f + (vnoise(x * 0.55f, y * 0.4f + cx, 0) - 0.5f) * 0.45f;
+            if (fabsf(d) > edge) continue;
+            float needle = vnoise(x * 0.7f, y * 0.45f, 0) - 0.5f;
+            float face = clampf(d * 0.75f + needle * 1.1f + (0.5f - t) * 0.7f, -1, 1);
+            float snw = clampf((0.45f - t) * 3.2f + needle * 1.2f, 0, 1);
+            dab(x, y, O_PINE, face, snw, haze);
         }
     }
-    for (i = 0; i < 26; i++) { /* distant treeline */
-        int px = gl + 4 + i * (gr - gl) / 26 + (int)(hashf(i, 1) * 8);
-        if (hashf(i, 2) > 0.3f) pine(px, shore, 7 + (int)(hashf(i, 3) * 9));
+}
+static void limb(float x0, float y0, float x1, float y1, float r0, float r1) {
+    int i, x, y, n = (int)(fabsf(x1 - x0) + fabsf(y1 - y0)) + 1;
+    for (i = 0; i <= n; i++) {
+        float k = i / (float)n, px = x0 + (x1 - x0) * k, py = y0 + (y1 - y0) * k, r = r0 + (r1 - r0) * k;
+        for (y = (int)(py - r); y <= (int)(py + r); y++)
+            for (x = (int)(px - r); x <= (int)(px + r); x++)
+                if ((x - px) * (x - px) + (y - py) * (y - py) <= r * r)
+                    dab(x, y, O_BARK, clampf((px - x) / (r + 0.5f) + (vnoise(x * 0.6f, y * 0.15f, 0) - 0.5f), -1, 1), r > 2 ? (y < py - r * 0.4f) : 0, 0);
     }
-    pine(gr - 30, gb - 8, 100); pine(gr - 56, gb - 5, 66); pine(gr - 10, gb - 6, 74);
-    pine(gl + 18, gb - 10, 58); pine(gl + 36, gb - 4, 40);
+}
+static void blossom_cluster(float cx, float cy, float r, int id) {
+    int i;
+    for (i = 0; i < (int)(r * r * 0.5f); i++) {
+        float a = hashf(i, id) * 2 * PI, d = sqrtf(hashf(i, id + 1)) * r;
+        float x = cx + cosf(a) * d * 1.3f, y = cy + sinf(a) * d * 0.8f;
+        float face = clampf(-(x - cx) / r * 0.6f - (y - cy) / r * 0.8f + (hashf(i, id + 2) - 0.5f), -1, 1);
+        float snw = clampf(-(y - cy) / r * 1.6f, 0, 1);
+        int u, v;
+        for (v = -1; v <= 1; v++)
+            for (u = -1; u <= 1; u++)
+                if (abs(u) + abs(v) < 2) dab((int)x + u, (int)y + v, O_BLOSSOM, face, snw, 0);
+    }
+}
+static int cabin_x, cabin_y; /* screen position of the chimney */
+static void build_view(void) {
+    int x, y, i, j;
+    int gl = GL, gt = GT;
+    vw = (GR - gl + 1) * 2; vh = (GB - gt + 1) * 2;
+    if (vw > SW * 2) vw = SW * 2;
+    if (vh > SH * 2) vh = SH * 2;
+    float shore = vh * 0.73f; /* far edge of the lake */
+    for (y = 0; y < vh; y++) for (x = 0; x < vw; x++) dab(x, y, O_SKY, 0, 0, 0);
+
+    static const Peak back[3] = { {0.08f, 0.40f, 0.30f}, {0.62f, 0.44f, 0.30f}, {0.97f, 0.38f, 0.26f} };
+    static const Peak main_[2] = { {0.33f, 0.62f, 0.40f}, {0.80f, 0.47f, 0.30f} };
+    static const Peak mid[4] = { {0.02f, 0.30f, 0.30f}, {0.55f, 0.16f, 0.25f}, {0.93f, 0.27f, 0.30f}, {0.30f, 0.12f, 0.25f} };
+    range(O_FAR, back, 3, shore, 20, 0.42f, 0.48f);
+    range(O_FAR, main_, 2, shore, 26, 0.50f, 0.14f);
+    range(O_MID, mid, 4, shore, 22, 0, 0.20f);
+    /* forested foothills */
+    for (x = 0; x < vw; x++) {
+        float top = shore - vh * (0.035f + 0.075f * fbm(x * 0.012f, 11));
+        for (y = (int)top; y < shore + 2; y++) dab(x, y, O_HILL, (fbm(x * 0.16f, y * 0.1f) - 0.5f) * 2.4f, 0.55f + fbm(x * 0.2f, y * 0.2f) * 0.4f, 0.12f);
+    }
+    for (i = 0; i < 170; i++) {
+        float px = hashf(i, 1) * vw, h = 9 + hashf(i, 3) * 15;
+        if (fbm(px * 0.02f, 4) > 0.42f) pine(px, shore + 1 - hashf(i, 2) * 3, h, 0.10f);
+    }
+    /* lake */
+    for (y = (int)shore; y < vh; y++) for (x = 0; x < vw; x++) dab(x, y, O_LAKE, 0, 0, 0);
+    /* near meadows, left and right */
+    for (x = 0; x < vw; x++) {
+        float fx = x / (float)vw;
+        float land = vh - vh * (0.025f + 0.13f * expf(-fx * fx * 14) + 0.17f * expf(-(fx - 1) * (fx - 1) * 11))
+                     - (fbm(x * 0.05f, 21) - 0.5f) * 8;
+        for (y = (int)land; y < vh; y++) {
+            float blade = vnoise(x * 0.8f, y * 0.25f, 0) - 0.5f;
+            float roll = fbm(x * 0.02f, y * 0.05f) - 0.5f;
+            dab(x, y, O_SHORE, clampf(blade * 1.3f + roll * 1.6f + (y < land + 3 ? 0.6f : 0), -1, 1), 1, 0);
+        }
+        if (hashf(x, 33) > 0.55f) { /* flowers */
+            int fy = (int)(land + 4 + hashf(x, 34) * (vh - land));
+            float kind = hashf(x, 35) * 2 - 1;
+            dab(x, fy, O_FLOWER, kind, 0.8f, 0); dab(x + 1, fy, O_FLOWER, kind, 0.8f, 0);
+            dab(x, fy + 1, O_FLOWER, kind, 0.8f, 0); dab(x + 1, fy + 1, O_FLOWER, kind, 0.8f, 0);
+        }
+    }
+    /* a little cabin on the right shore */
+    {
+        int cx = (int)(vw * 0.70f), cy = (int)(vh * 0.855f);
+        for (y = cy - 26; y < cy - 12; y++) for (x = cx + 8; x < cx + 14; x++) dab(x, y, O_CABIN, -0.6f, 0, 0);
+        for (y = cy - 14; y < cy + 2; y++)
+            for (x = cx - 20; x <= cx + 20; x++) dab(x, y, O_CABIN, (y % 4 == 0) ? -0.7f : x > cx + 8 ? -0.3f : 0.25f, 0, 0);
+        for (y = cy - 30; y < cy - 12; y++) {
+            int hw = (int)((y - (cy - 30)) * 1.45f) + 2;
+            for (x = cx - hw; x <= cx + hw; x++) if (!(x >= cx + 8 && x < cx + 14 && y < cy - 22)) dab(x, y, O_ROOF, y < cy - 15 ? (x < cx ? 0.5f : -0.2f) : -0.8f, 1, 0);
+        }
+        for (j = -13; j <= 7; j += 20)
+            for (y = cy - 9; y < cy - 2; y++)
+                for (x = cx + j; x < cx + j + 7; x++) dab(x, y, O_LAMP, (x == cx + j + 3) ? -1 : 0, 0, 0);
+        for (y = cy - 8; y < cy + 2; y++) for (x = cx - 3; x < cx + 4; x++) dab(x, y, O_BARK, -0.3f, 0, 0);
+        cabin_x = gl + (cx + 11) / 2; cabin_y = gt + (cy - 27) / 2;
+    }
+    pine(vw * 0.965f, vh - 4, vh * 0.70f, 0);
+    pine(vw * 0.875f, vh - 16, vh * 0.46f, 0.04f);
+    pine(vw * 0.80f, vh - 30, vh * 0.25f, 0.06f);
+    pine(vw * 0.925f, vh - 2, vh * 0.34f, 0);
+    /* blossom tree leaning in from the left */
+    {
+        float tx = vw * 0.085f, ty = vh - 6.0f;
+        limb(tx, ty, tx + 6, ty - vh * 0.22f, 8, 6);
+        limb(tx + 6, ty - vh * 0.22f, tx - 4, ty - vh * 0.42f, 6, 4);
+        limb(tx + 6, ty - vh * 0.22f, tx + 46, ty - vh * 0.36f, 4.5f, 2);
+        limb(tx - 4, ty - vh * 0.42f, tx + 30, ty - vh * 0.54f, 3.5f, 1.5f);
+        limb(tx - 4, ty - vh * 0.42f, tx - 30, ty - vh * 0.52f, 3.5f, 1.5f);
+        static const float cl[11][3] = { {-30, 0.55f, 24}, {-2, 0.60f, 28}, {30, 0.55f, 23}, {50, 0.39f, 19}, {20, 0.44f, 21},
+            {-18, 0.45f, 24}, {66, 0.34f, 11}, {8, 0.69f, 19}, {-36, 0.38f, 17}, {42, 0.60f, 11}, {-22, 0.65f, 17} };
+        for (i = 0; i < 11; i++) blossom_cluster(tx + cl[i][0], ty - vh * cl[i][1], cl[i][2], 100 + i * 3);
+    }
+
+    /* shrink 2x2 down to screen pixels, keeping the two main materials */
+    for (y = 0; y < vh / 2; y++)
+        for (x = 0; x < vw / 2; x++) {
+            Texel q[4] = { big[y * 2][x * 2], big[y * 2][x * 2 + 1], big[y * 2 + 1][x * 2], big[y * 2 + 1][x * 2 + 1] };
+            int first = q[0].m, na = 0, nb = 0, k;
+            int sa[3] = { 0, 0, 0 }, sb[3] = { 0, 0, 0 }, other = -1;
+            for (k = 0; k < 4; k++) {
+                if (q[k].m == first) { na++; sa[0] += q[k].slope; sa[1] += q[k].snow; sa[2] += q[k].haze; }
+                else { other = q[k].m; nb++; sb[0] += q[k].slope; sb[1] += q[k].snow; sb[2] += q[k].haze; }
+            }
+            Texel A = { (unsigned char)first, (unsigned char)(sa[0] / na), (unsigned char)(sa[1] / na), (unsigned char)(sa[2] / na) };
+            Texel B = A;
+            if (nb) { B.m = other; B.slope = sb[0] / nb; B.snow = sb[1] / nb; B.haze = sb[2] / nb; }
+            va[y + gt][x + gl] = A; vb[y + gt][x + gl] = B;
+            vmix[y + gt][x + gl] = nb * 64;
+            omat[y + gt][x + gl] = na >= nb ? A.m : B.m;
+        }
+
     for (y = 0; y < 128; y++)
         for (x = 0; x < 512; x++) {
-            float v = vnoise(x / 64.0f, y / 24.0f, 8) * 0.55f + vnoise(x / 32.0f, y / 12.0f, 16) * 0.28f
-                    + vnoise(x / 8.0f, y / 5.0f, 64) * 0.17f;
+            /* billows: every octave tiles across 512 */
+            float v = vnoise(x / 64.0f, y / 26.0f, 8) * 0.50f + vnoise(x / 32.0f, y / 13.0f, 16) * 0.25f
+                    + vnoise(x / 16.0f, y / 8.0f, 32) * 0.14f + vnoise(x / 8.0f, y / 5.0f, 64) * 0.07f
+                    + vnoise(x / 4.0f, y / 3.0f, 128) * 0.04f;
             noise[y][x] = (unsigned char)(v * 255);
         }
 }
@@ -369,49 +507,101 @@ static void draw_window(void) {
     int x, y, i;
     int gl = GL, gr = GR, gt = GT, gb = GB;
     float ww = gr - gl, wh = gb - gt, day = E.day;
-    int shore = gb - (int)wh * 24 / 100;
+    int shore = gt + (int)(wh * 0.73f) + 1;
     C top = E.top, low = E.low;
-    C lit = mix(mix(low, rgb(255, 255, 255), 0.35f + 0.4f * day), rgb(116, 124, 140), rain * 0.8f);
-    C dim = mix(mix(top, low, 0.6f), rgb(70, 76, 96), rain * 0.7f);
-    C white = mix(rgb(112, 128, 178), rgb(244, 248, 255), day);
-    white = mix(white, E.sun, E.strength * clampf(1 - fabsf(sinf(PI * (hour - 6) / 12)), 0, 1) * 0.5f);
-    C farc = mix(mix(rgb(20, 30, 62), rgb(92, 122, 156), day), low, 0.30f);
-    C midc = mix(mix(rgb(12, 22, 44), rgb(62, 108, 92), day), low, 0.14f);
-    C pinec = mix(rgb(10, 22, 34), rgb(46, 92, 62), day);
-    C shorec = mix(rgb(14, 24, 30), rgb(104, 140, 76), day);
-    int thresh = 300 - (int)(cloud * 215);
-    int scroll = (int)cloudx;
+    float dusk = E.day * clampf(1.25f - fabsf(sinf(PI * (hour - 6) / 12)) * 2.0f, 0, 1);
+    C sunc = mix(rgb(150, 170, 232), mix(E.sun, rgb(255, 250, 236), 0.45f), E.day);
+    C white = mix(rgb(120, 138, 190), rgb(246, 250, 255), E.day);
+    white = mix(white, E.sun, dusk * 0.45f);
+    C shadow = mix(rgb(16, 22, 52), mix(top, rgb(70, 84, 130), 0.5f), E.day);
+    C haze = mix(low, top, 0.25f);
+    float p = (hour >= 6 && hour < 18) ? (hour - 6) / 12 : fmodf(hour + 6, 24) / 12;
+    float from = 1 - 2 * p; /* +1 light from the right, -1 from the left */
+    float direct = clampf(1 - cloud * 0.9f, 0.12f, 1) * (0.25f + 0.75f * E.day);
+
+    /* one colour table per frame: material x slope x snow */
+    static C lut[NMAT][32][9];
+    static const unsigned char albedo[NMAT][3] = {
+        {0, 0, 0}, {112, 118, 148}, {66, 104, 96}, {44, 84, 70}, {0, 0, 0}, {110, 146, 70}, {38, 90, 62},
+        {92, 68, 58}, {242, 168, 192}, {250, 224, 110}, {150, 100, 66}, {168, 70, 58}, {70, 62, 60} };
+    int m, i2, j2;
+    for (m = 1; m < NMAT; m++)
+        for (i2 = 0; i2 < 32; i2++) {
+            float sl = (i2 - 15.5f) / 15.5f;
+            float lightness = clampf(sl * from * 1.5f + 0.12f * fabsf(sl), -1, 1);
+            C al = rgb(albedo[m][0], albedo[m][1], albedo[m][2]);
+            if (m == O_FLOWER) al = sl < -0.3f ? rgb(246, 244, 232) : sl > 0.4f ? rgb(226, 108, 130) : al;
+            if (m == O_FLOWER) lightness = 0.2f;
+            if (m == O_PINE || m == O_SHORE) lightness = clampf(lightness + sl * 0.35f, -1, 1);
+            /* ambient, then sunlight on the faces that see it */
+            float ar = 0.16f + 0.62f * E.day + (lightness < 0 ? lightness * 0.22f : 0);
+            C c = rgb((int)(al.r * ar), (int)(al.g * ar), (int)(al.b * (ar + 0.06f)));
+            c = mix(c, shadow, lightness < 0 ? 0.20f - lightness * 0.22f : 0.14f);
+            float k = clampf(lightness, 0, 1) * direct * 0.85f;
+            c = rgb(clampi(c.r + (int)((al.r + 40) * sunc.r * k) / 330), clampi(c.g + (int)((al.g + 40) * sunc.g * k) / 330),
+                    clampi(c.b + (int)((al.b + 40) * sunc.b * k) / 360));
+            C sn = mix(mix(white, shadow, 0.42f), mix(white, sunc, 0.3f * direct), clampf(0.5f + lightness * 0.9f, 0, 1));
+            for (j2 = 0; j2 < 9; j2++) {
+                float sm = j2 / 8.0f, amount = 0;
+                if (m == O_FAR) amount = sm; /* the high peaks are always white */
+                else if (m != O_FLOWER && m != O_LAMP) amount = sm * cover;
+                C o = mix(c, sn, amount);
+                if (m == O_BLOSSOM) o = mix(o, rgb(255, 214, 226), 0.18f * clampf(lightness, 0, 1) * E.day * (1 - cover));
+                if (m == O_FLOWER) o = mix(o, sn, cover * 0.95f);
+                if (m == O_LAMP) o = sl < -0.5f ? rgb(80, 54, 40) : mix(rgb(96, 112, 140), rgb(255, 208, 110), E.lamp);
+                lut[m][i2][j2] = o;
+            }
+        }
+
     static unsigned int sky[H];
+    int scroll = (int)cloudx, slow = (int)(cloudx * 0.35f);
+    int thresh = 160 - (int)(cloud * 68);
+    C lit = mix(mix(rgb(70, 82, 130), rgb(255, 255, 255), E.day), sunc, 0.18f + dusk * 0.6f);
+    lit = mix(lit, rgb(150, 158, 174), rain * 0.7f);
+    C belly = mix(mix(top, low, 0.45f), rgb(150, 160, 196), 0.30f * E.day);
+    belly = mix(belly, rgb(214, 120, 140), dusk * 0.45f);
+    belly = mix(belly, rgb(70, 76, 96), rain * 0.75f);
+    int toward = from > 0 ? 5 : -5;
 
     for (y = gt; y <= gb; y++) {
         float k = clampf((y - gt) / (wh * 0.62f), 0, 1);
-        C s = mix(top, low, k * k * 0.5f + k * 0.5f);
+        C s = mix(top, low, k * k * 0.55f + k * 0.45f);
+        s = mix(s, mix(low, E.sun, 0.5f), dusk * k * k * 0.5f);
         sky[y] = pack(s.r, s.g, s.b);
+        int ny = ((y - gt) * 3 / 4) & 127;
+        /* cumulus thin out toward the horizon */
+        int fall = y - gt > wh * 0.42f ? (int)((y - gt - wh * 0.42f) * 1.1f) : 0;
         for (x = gl; x <= gr; x++) {
             if (!isglass[y][x]) continue;
+            Texel A = va[y][x], B = vb[y][x];
+            int mx = vmix[y][x];
             C c = s;
-            int m = omat[y][x], sh = oshade[y][x];
-            if (m == O_SKY) {
-                int n = noise[(y - gt) % 128][(x + scroll) & 511];
-                int a = (n - thresh + 60) * 3;
-                if (a > 0) {
-                    int n2 = noise[(y - gt + 7) % 128][(x + scroll) & 511];
-                    C cc = mix(dim, lit, 0.5f + (n - n2) * 0.035f);
-                    c = mix(s, cc, (a > 230 ? 230 : a) / 256.0f);
+            if (A.m == O_SKY || (mx && B.m == O_SKY)) {
+                /* high wisps */
+                int w = noise[((y - gt) * 3) & 127][(x / 3 + slow + 200) & 511] - 140;
+                if (w > 0) c = mix(c, lit, w * (0.0045f - (y - gt) * 0.000018f));
+                /* billowing clouds: bright where the density falls away toward the sun */
+                int n = noise[ny][(x * 3 / 4 + scroll) & 511];
+                int d = n - thresh - fall;
+                if (d > -10) {
+                    int n2 = noise[(ny + 122) & 127][(x * 3 / 4 + scroll + toward) & 511];
+                    float edge = clampf((d + 10) / 34.0f, 0, 1);
+                    C cc = mix(belly, lit, 0.55f + (n - n2) * 0.030f - clampf(d, 0, 90) * 0.0028f);
+                    c = mix(c, cc, edge * edge * (3 - 2 * edge) * 0.96f);
                 }
-            } else if (m != O_LAKE) {
-                C mc = m == O_FAR ? farc : m == O_MID ? midc : m == O_PINE ? pinec : shorec;
-                int k2 = 128 + sh;
-                c = rgb((mc.r * k2) >> 8, (mc.g * k2) >> 8, (mc.b * k2) >> 8);
-                float base_snow = m == O_FAR ? 1.0f : 0.0f; /* the peaks always keep some */
-                float amount = base_snow > cover ? base_snow : cover;
-                int sa = (int)(osnow[y][x] * amount);
-                if (sa > 0) {
-                    int shd = 150 + sh * 2 / 3;
-                    C w = rgb((white.r * shd) >> 8, (white.g * shd) >> 8, (white.b * shd) >> 8);
-                    c = mix(c, w, sa / 255.0f);
+            }
+            C skyc = c;
+            if (A.m != O_SKY && A.m != O_LAKE) {
+                c = lut[A.m][A.slope >> 3][(A.snow + 16) >> 5];
+                if (A.haze) c = rgb(c.r + (((haze.r - c.r) * A.haze) >> 8), c.g + (((haze.g - c.g) * A.haze) >> 8), c.b + (((haze.b - c.b) * A.haze) >> 8));
+            }
+            if (mx && B.m != O_LAKE) {
+                C o = skyc;
+                if (B.m != O_SKY) {
+                    o = lut[B.m][B.slope >> 3][(B.snow + 16) >> 5];
+                    if (B.haze) o = rgb(o.r + (((haze.r - o.r) * B.haze) >> 8), o.g + (((haze.g - o.g) * B.haze) >> 8), o.b + (((haze.b - o.b) * B.haze) >> 8));
                 }
-                if (m == O_FAR) c = mix(c, low, clampf((y - (shore - wh * 0.25f)) / (wh * 0.3f), 0, 0.45f));
+                c = rgb(c.r + (((o.r - c.r) * mx) >> 8), c.g + (((o.g - c.g) * mx) >> 8), c.b + (((o.b - c.b) * mx) >> 8));
             }
             F[y * W + x] = pack(c.r, c.g, c.b);
         }
@@ -440,8 +630,7 @@ static void draw_window(void) {
             }
         }
     /* sun / moon, hidden by the mountains */
-    float p = (hour >= 6 && hour < 18) ? (hour - 6) / 12 : fmodf(hour + 6, 24) / 12;
-    float ox = gr - 20 - p * (ww - 40), oy = gb - wh * 0.45f - sinf(PI * p) * wh * 0.42f;
+    float ox = gr - 20 - p * (ww - 40), oy = gb - wh * 0.48f - sinf(PI * p) * wh * 0.42f;
     int a = (int)(256 * (1 - cloud * 0.92f));
     int sunup = hour >= 6 && hour < 18;
     C body = sunup ? mix(E.sun, rgb(255, 255, 240), 0.6f) : rgb(236, 240, 228);
@@ -462,12 +651,15 @@ static void draw_window(void) {
         int d = y - shore;
         for (x = gl; x <= gr; x++) {
             if (!isglass[y][x] || omat[y][x] != O_LAKE) continue;
-            int wob = (int)(sinf(y * 0.9f + t_total * 1.6f + x * 0.05f) * (1 + d * 0.06f) * (1 + rain));
-            int my = shore - 1 - d * 2, mx = x + wob;
+            int wob = (int)(sinf(y * 0.9f + t_total * 1.6f + x * 0.05f) * (0.6f + d * 0.04f) * (1 + rain));
+            int my = shore - 1 - d * 5 / 2, mx = x + wob;
             if (my < gt) my = gt;
             if (mx < gl) mx = gl;
             if (mx > gr) mx = gr;
-            unsigned int o = isglass[my][mx] ? F[my * W + mx] : sky[my];
+            if (!isglass[my][mx]) my = my > gt + 8 ? my - 7 : gt; /* step over the glazing bar */
+            unsigned int o = isglass[my][mx] ? F[my * W + mx] : isglass[my][x] ? F[my * W + x] : sky[my];
+            unsigned int o2 = isglass[my + 1][mx] ? F[(my + 1) * W + mx] : o;
+            o = ((o >> 1) & 0x7f7f7f) + ((o2 >> 1) & 0x7f7f7f);
             int r = ((o & 255) * 190) >> 8, g = (((o >> 8) & 255) * 200) >> 8, b = ((((o >> 16) & 255) * 216) >> 8) + 8;
             int ice = (int)(cover * 150);
             r += ((white.r * 3 / 4 - r) * ice) >> 8; g += ((white.g * 4 / 5 - g) * ice) >> 8; b += ((white.b * 9 / 10 - b) * ice) >> 8;
@@ -479,6 +671,50 @@ static void draw_window(void) {
             }
             F[y * W + x] = pack(r, g, b);
         }
+    }
+    /* a small boat drifting */
+    if (cover < 0.5f) {
+        int bx = gl + (int)(ww * 0.46f + sinf(t_total * 0.05f) * ww * 0.12f), by = shore + (int)(wh * 0.13f + sinf(t_total * 1.3f));
+        C hull = mix(rgb(30, 24, 36), rgb(150, 78, 56), E.day), sail = mix(rgb(70, 82, 120), rgb(255, 244, 226), E.day);
+        for (y = 0; y < 4; y++) for (x = -11 + y * 2; x <= 11 - y * 2; x++) gput(bx + x, by + y, hull, 256);
+        for (y = 1; y < 18; y++) { for (x = 1; x <= y / 2 + 1; x++) gput(bx + x, by - 18 + y, sail, 256); gput(bx, by - 18 + y, hull, 256); }
+        for (y = 4; y < 12; y++) for (x = -6; x <= 6; x++) if ((x + y) & 1) gput(bx + x + (int)(sinf(t_total * 2 + y) * 2), by + y, hull, 120 - y * 8);
+    }
+    /* chimney smoke */
+    for (i = 0; i < 18; i++) {
+        float k = fmodf(t_total * 0.09f + i / 18.0f, 1.0f);
+        spot(cabin_x + k * k * 26 + sinf(k * 8 + t_total * 0.7f) * 3, cabin_y - k * 42, 2 + k * 7,
+             mix(rgb(90, 100, 140), rgb(236, 236, 240), E.day), (int)(120 * (1 - k)));
+    }
+    /* a flock crossing on fine days, fireflies on warm nights */
+    if (E.day > 0.3f && rain < 0.1f && snow < 0.1f)
+        for (i = 0; i < 6; i++) {
+            float bx = gl + fmodf(t_total * 11 + i * 13 + (i % 2) * 7 + 90, ww + 160) - 40;
+            float by = gt + wh * 0.17f + (i % 3) * 8 + i * 2 + sinf(t_total * 0.8f + i) * 3;
+            int flap = (int)(sinf(t_total * 7 + i * 1.3f) * 3);
+            for (x = -5; x <= 5; x++) gput((int)bx + x, (int)by - flap * abs(x) / 5, rgb(48, 52, 74), 230);
+        }
+    if (day < 0.15f && rain < 0.1f && cover < 0.1f)
+        for (i = 0; i < 26; i++) {
+            float bx = gl + hashf(i, 91) * ww + sinf(t_total * 0.6f + i) * 9;
+            float by = gb - 4 - hashf(i, 92) * wh * 0.28f + sinf(t_total * 0.9f + i * 2) * 6;
+            float on = clampf(sinf(t_total * 1.7f + i * 2.6f), 0, 1);
+            spot(bx, by, 4, rgb(200, 255, 130), (int)(90 * on));
+            spot(bx, by, 1.5f, rgb(250, 255, 200), (int)(256 * on));
+        }
+    /* a rainbow as the rain clears */
+    if (wet > 0.05f && rain < 0.35f && E.day > 0.4f) {
+        static const unsigned char bow[6][3] = { {255,90,90}, {255,170,80}, {255,240,110}, {120,230,130}, {100,170,255}, {170,120,240} };
+        float cx = gl + ww * 0.52f, cy = gt + wh * 1.02f, r0 = wh * 0.88f;
+        int al = (int)(95 * clampf(wet, 0, 1) * (1 - rain * 2.8f) * E.day);
+        for (y = gt; y < shore; y++)
+            for (x = gl; x <= gr; x++) {
+                if (omat[y][x] != O_SKY && omat[y][x] != O_FAR) continue;
+                float d = r0 - sqrtf((x - cx) * (x - cx) + (y - cy) * (y - cy));
+                if (d < 0 || d >= 18) continue;
+                int b2 = (int)(d / 3);
+                gput(x, y, rgb(bow[b2][0], bow[b2][1], bow[b2][2]), al);
+            }
     }
     if (mist > 0.01f) {
         C m = mix(low, rgb(232, 236, 238), 0.55f * day);
@@ -525,7 +761,7 @@ static void draw_window(void) {
             float side = fabsf(fmodf(u * 2, 1.0f) - 0.5f) * 2; /* deeper against the frame */
             int hs = (int)(cover * (5 + side * side * 15 + vnoise(x * 0.09f, 8, 0) * 6));
             int hm = (int)(cover * (1 + side * side * side * 6 + vnoise(x * 0.2f, 9, 0) * 3));
-            for (y = 0; y < hs; y++) gput(x, gb - y, mix(w, dim, (hs - y > 3) ? 0.18f : 0), 250);
+            for (y = 0; y < hs; y++) gput(x, gb - y, mix(w, belly, (hs - y > 3) ? 0.18f : 0), 250);
             for (y = 0; y < hm; y++) gput(x, muly - 3 - y, w, 245);
         }
         for (y = gt; y <= gb; y++)
@@ -592,11 +828,11 @@ static void draw_things(void) {
     blob(546.5f, 312, 25, 5, tint(206, 128, 90), rim, 256);
 
     /* hanging plant */
-    rect(175, 0, 176, 44, tint(90, 74, 58), 256);
-    for (i = 0; i < 16; i++) rect(166 + i / 3, 44 + i, 186 - i / 3, 45 + i, tint(196, 120, 82), 256);
+    rect(125, 0, 126, 44, tint(90, 74, 58), 256);
+    for (i = 0; i < 16; i++) rect(116 + i / 3, 44 + i, 136 - i / 3, 45 + i, tint(196, 120, 82), 256);
     for (i = 0; i < 34; i++) {
         int strand = i % 4, k = i / 4;
-        float hx = 162 + strand * 9 + sinf(t_total * 0.8f + k * 0.6f + strand) * k * 0.3f + (hashf(i, 80) - 0.5f) * 6;
+        float hx = 112 + strand * 9 + sinf(t_total * 0.8f + k * 0.6f + strand) * k * 0.3f + (hashf(i, 80) - 0.5f) * 6;
         leaf(hx, 46 + k * (8 + strand % 2 * 2), 5, 4, (i % 3) * 10, rim);
     }
 
@@ -662,8 +898,8 @@ static void draw_things(void) {
 
     /* string lights along the curtain rod */
     for (i = 0; i < 22; i++) {
-        float x = 162 + i * 15.1f;
-        float y = 66 + fabsf(sinf(i * PI / 4.2f)) * 12;
+        float x = 128 + i * 18.3f;
+        float y = 54 + fabsf(sinf(i * PI / 4.2f)) * 12;
         float tw = 0.8f + 0.2f * sinf(t_total * 1.1f + i * 1.7f);
         rect(x, y - 3, x + 2, y, tint(70, 56, 44), 256);
         blob(x + 1, y + 2, 2.6f, 3.2f, mix(tint(210, 190, 150), rgb(255, 224, 150), (0.25f + 0.75f * E.lamp) * tw), no, 256);
@@ -717,11 +953,11 @@ static void build_glows(void) {
         beam(-WX + 0.05f, -0.1f, MULY - 0.1f, sx, sy, sz, scale(c, 0.7f));
         beam(0.1f, WX - 0.05f, MULY - 0.1f, sx, sy, sz, scale(c, 0.7f));
     }
-    if (E.day > 0.1f) halo(W / 2, (GT + GB) / 2, 200, 150, scale(E.low, 0.07f * E.day), 16);
+    if (E.day > 0.1f) halo(W / 2, (GT + GB) / 2, 250, 160, scale(E.low, 0.07f * E.day), 16);
     halo(78, 172, 74, 60, scale(rgb(255, 176, 90), 0.34f * E.lamp), 14);
     for (i = 0; i < 22; i++) {
         float tw = 0.8f + 0.2f * sinf(t_total * 1.1f + i * 1.7f);
-        halo(163 + i * 15.1f, 68 + fabsf(sinf(i * PI / 4.2f)) * 12, 10, 10, scale(rgb(255, 190, 100), 0.4f * E.lamp * tw), 6);
+        halo(129 + i * 18.3f, 56 + fabsf(sinf(i * PI / 4.2f)) * 12, 10, 10, scale(rgb(255, 190, 100), 0.4f * E.lamp * tw), 6);
     }
 }
 int scene_glows(const Glow **list) { *list = glows; return nglow; }
@@ -799,6 +1035,7 @@ void scene_update(float dt) {
     /* snow settles over about half a minute and melts more slowly */
     cover = clampf(cover + (weather == SNOW ? dt / 30 : -dt / (rain > 0.3f ? 15 : 60)), 0, 1);
     cloudx += dt * (5 + rain * 14);
+    wet = clampf(wet + (rain > 0.4f ? dt / 8 : -dt / 40), 0, 1.6f);
     hold -= dt;
     if (hold <= 0) next_weather_auto();
     flash = flash > 0.01f ? flash * 0.86f : 0;
@@ -815,6 +1052,7 @@ static void relight(void) {
 void scene_set(float h, int w) {
     hour = h; weather = w; cloud = tg_cloud[w]; rain = tg_rain[w]; mist = tg_mist[w]; snow = tg_snow[w];
     cover = w == SNOW ? 1 : 0;
+    wet = 0;
     hold = 1e9f;
     relight();
 }
