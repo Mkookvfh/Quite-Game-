@@ -1,0 +1,50 @@
+name: PS2SDK Build
+
+on:
+  push:
+    branches:
+      - main
+      - "fix/**"
+  pull_request:
+    branches:
+      - main
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ps2-build-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build-ps2:
+    name: Build QUIET GAME for PlayStation 2
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+
+    steps:
+      - name: Checkout source
+        uses: actions/checkout@v4
+
+      - name: Build with official PS2DEV toolchain
+        run: |
+          docker run --rm \
+            --volume "${{ github.workspace }}:/src" \
+            --workdir /src \
+            ps2dev/ps2dev:latest \
+            sh -lc 'apk add --no-cache make && export PATH="$PS2DEV/ee/bin:$PS2DEV/bin:$PS2DEV/iop/bin:$PS2DEV/dvp/bin:$PS2SDK/bin:$PATH" && command -v mips64r5900el-ps2-elf-gcc && make clean && make'
+
+      - name: Verify ELF output
+        run: |
+          test -s sunroom.elf
+          echo "ELF build exists:"
+          ls -lh sunroom.elf
+
+      - name: Upload PS2 ELF
+        uses: actions/upload-artifact@v4
+        with:
+          name: quiet-game-ps2-elf
+          path: sunroom.elf
+          if-no-files-found: error
+          retention-days: 14
