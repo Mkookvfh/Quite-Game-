@@ -136,6 +136,7 @@ int main(void) {
             unsigned int b = 0xffff ^ st.btns, hit = b & ~last_buttons;
             last_buttons = b;
             if (hit & PAD_CROSS) scene_next_weather();
+            if (hit & PAD_CIRCLE) scene_cat_interact();
             if (hit & PAD_UP) scene_speed(1);
             if (hit & PAD_DOWN) scene_speed(-1);
             if (hit & PAD_TRIANGLE) scene_toggle_clock();
