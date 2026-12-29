@@ -56,6 +56,8 @@ int main(void) {
     GSTEXTURE tex;
     unsigned int last_buttons = 0;
     int sound, held = 0;
+    unsigned int repeat_button = 0;
+    float repeat_timer = 0.0f, repeat_delay = 0.35f;
     u64 prev;
 
     SifInitRpc(0);
@@ -66,6 +68,7 @@ int main(void) {
     sound = audio_init();
 
     gs = gsKit_init_global();
+    if (!gs) return 1;
     gs->Mode = GS_MODE_NTSC;
     gs->Interlace = GS_INTERLACED;
     gs->Field = GS_FIELD;
@@ -87,8 +90,14 @@ int main(void) {
     tex.Filter = GS_FILTER_NEAREST;
     tex.Clut = NULL; tex.VramClut = 0; tex.Delayed = 0;
     tex.Mem = memalign(128, gsKit_texture_size_ee(W, H, GS_PSM_CT32));
+    if (!tex.Mem) return 1;
     gsKit_setup_tbw(&tex);
     tex.Vram = gsKit_vram_alloc(gs, gsKit_texture_size(W, H, GS_PSM_CT32), GSKIT_ALLOC_USERBUFFER);
+    if (tex.Vram == GSKIT_ALLOC_ERROR) {
+        free(tex.Mem);
+        tex.Mem = NULL;
+        return 1;
+    }
 
     scene_init();
     prev = GetTimerSystemTime();
@@ -108,10 +117,30 @@ int main(void) {
             if (hit & PAD_UP) scene_speed(1);
             if (hit & PAD_DOWN) scene_speed(-1);
             if (hit & PAD_TRIANGLE) scene_toggle_clock();
-            if (b & (PAD_LEFT | PAD_RIGHT)) {
-                if (!held || held > 10) scene_skip((b & PAD_RIGHT) ? 0.17f : -0.17f);
-                held++;
-            } else held = 0;
+            {
+                unsigned int direction = b & (PAD_LEFT | PAD_RIGHT);
+                if (direction) {
+                    if (!held || direction != repeat_button) {
+                        scene_skip((direction & PAD_RIGHT) ? 0.17f : -0.17f);
+                        held = 1;
+                        repeat_button = direction;
+                        repeat_timer = 0.0f;
+                        repeat_delay = 0.35f;
+                    } else {
+                        repeat_timer += dt;
+                        if (repeat_timer >= repeat_delay) {
+                            scene_skip((direction & PAD_RIGHT) ? 0.17f : -0.17f);
+                            repeat_timer -= repeat_delay;
+                            repeat_delay = 0.12f;
+                        }
+                    }
+                } else {
+                    held = 0;
+                    repeat_button = 0;
+                    repeat_timer = 0.0f;
+                    repeat_delay = 0.35f;
+                }
+            }
         }
 
         scene_update(dt);
