@@ -30,6 +30,8 @@ static int weather = CLEAR;
 static float cloud = 0.1f, rain = 0, mist = 0, snow = 0, cover = 0, wet = 0;
 static float hold = 60, flash = 0, thunder = 0, cloudx = 0;
 static unsigned int seed = 12345;
+/* wind: 0 still .. about 1 in a storm. Phases are accumulated so motion never jumps. */
+static float wind = 0.2f, gust = 0.2f, sway = 0, ripple = 0, drift = 0;
 
 static unsigned char base[H][W][3];
 static unsigned char isglass[H][W], kind[H][W]; /* kind: 0 wall, 1 floor, 2 side, 3 frame/cloth */
@@ -651,7 +653,8 @@ static void draw_window(void) {
         int d = y - shore;
         for (x = gl; x <= gr; x++) {
             if (!isglass[y][x] || omat[y][x] != O_LAKE) continue;
-            int wob = (int)(sinf(y * 0.9f + t_total * 1.6f + x * 0.05f) * (0.6f + d * 0.04f) * (1 + rain));
+            int wob = (int)(sinf(y * 0.9f + ripple + x * 0.05f) * (0.15f + gust * 2.6f) * (1 + d * 0.06f)
+                          + sinf(y * 2.1f - ripple * 1.7f + x * 0.11f) * gust * 2.0f);
             int my = shore - 1 - d * 5 / 2, mx = x + wob;
             if (my < gt) my = gt;
             if (mx < gl) mx = gl;
@@ -669,12 +672,16 @@ static void draw_window(void) {
                 int ga = (int)((1 - gd) * a * (1 - cover) * 0.8f);
                 r += ((body.r - r) * ga) >> 8; g += ((body.g - g) * ga) >> 8; b += ((body.b - b) * ga) >> 8;
             }
+            /* wind breaks the mirror with bands of light and dark */
+            float chop = sinf(x * 0.09f - ripple * 1.3f + vnoise(x * 0.03f, y * 0.4f, 0) * 7) * gust * (1 - cover);
+            if (chop > 0.35f) { int w = (int)((chop - 0.35f) * 55); r += w; g += w; b += w + 4; }
+            else if (chop < -0.45f) { int w = (int)((-0.45f - chop) * 40); r -= w; g -= w; b -= w / 2; }
             F[y * W + x] = pack(r, g, b);
         }
     }
     /* a small boat drifting */
     if (cover < 0.5f) {
-        int bx = gl + (int)(ww * 0.46f + sinf(t_total * 0.05f) * ww * 0.12f), by = shore + (int)(wh * 0.13f + sinf(t_total * 1.3f));
+        int bx = gl + (int)(ww * 0.46f + sinf(t_total * 0.05f) * ww * 0.12f), by = shore + (int)(wh * 0.13f + sinf(ripple * 0.9f) * (0.4f + gust * 3));
         C hull = mix(rgb(30, 24, 36), rgb(150, 78, 56), E.day), sail = mix(rgb(70, 82, 120), rgb(255, 244, 226), E.day);
         for (y = 0; y < 4; y++) for (x = -11 + y * 2; x <= 11 - y * 2; x++) gput(bx + x, by + y, hull, 256);
         for (y = 1; y < 18; y++) { for (x = 1; x <= y / 2 + 1; x++) gput(bx + x, by - 18 + y, sail, 256); gput(bx, by - 18 + y, hull, 256); }
@@ -683,7 +690,7 @@ static void draw_window(void) {
     /* chimney smoke */
     for (i = 0; i < 18; i++) {
         float k = fmodf(t_total * 0.09f + i / 18.0f, 1.0f);
-        spot(cabin_x + k * k * 26 + sinf(k * 8 + t_total * 0.7f) * 3, cabin_y - k * 42, 2 + k * 7,
+        spot(cabin_x + k * k * (6 + gust * 75) + sinf(k * 8 + t_total * 0.7f) * 3, cabin_y - k * (48 - gust * 28), 2 + k * 7,
              mix(rgb(90, 100, 140), rgb(236, 236, 240), E.day), (int)(120 * (1 - k)));
     }
     /* a flock crossing on fine days, fireflies on warm nights */
@@ -731,7 +738,7 @@ static void draw_window(void) {
         for (i = 0; i < n; i++) {
             float fx = gl + hashf(i, 21) * ww, fy = gt + fmodf(hashf(i, 22) * wh + t_total * (330 + i % 90), wh);
             int len = 7 + i % 8;
-            for (y = 0; y < len; y++) gput((int)(fx - y * 0.22f), (int)fy + y, rgb(200, 216, 240), 30 + y * 90 / len);
+            for (y = 0; y < len; y++) gput((int)(fx + y * (gust * 0.55f)), (int)fy + y, rgb(200, 216, 240), 30 + y * 90 / len);
         }
         for (i = 0; i < 46; i++) { /* drops on the glass */
             float fx = gl + 6 + hashf(i, 31) * (ww - 12);
@@ -749,7 +756,7 @@ static void draw_window(void) {
             for (i = 0; i < (int)(count[l] * snow); i++) {
                 float spd = 14.0f + l * 17 + hashf(i, 40 + l) * 9;
                 float fy = gt + fmodf(hashf(i, 50 + l) * wh + t_total * spd, wh);
-                float fx = gl + fmodf(hashf(i, 60 + l) * ww + sinf(t_total * 0.7f + i) * (5 + l * 4) + t_total * (3 + l * 3) + ww * 4, ww);
+                float fx = gl + fmodf(hashf(i, 60 + l) * ww + sinf(t_total * 0.7f + i) * (5 + l * 4) + drift * (0.5f + l * 0.35f) + ww * 4, ww);
                 spot(fx, fy, 1.0f + l * 0.95f, fc, 150 + l * 40 - (l == 2) * 50);
             }
     }
@@ -814,11 +821,11 @@ static void draw_things(void) {
     rect(43, 188, 113, 191, tint(150, 110, 80), 256);
 
     /* large potted plant */
-    float sw = sinf(t_total * 0.6f) * 1.6f;
+    float sw = sinf(sway) * (0.4f + gust * 7) + gust * 4;
     blob(548, 352, 40, 8, tint(30, 22, 18), no, 140);
     for (i = 0; i < 17; i++) {
         float a = i * 2.39996f, rr = 14 + hashf(i, 70) * 24;
-        float lx = 546 + cosf(a) * rr + sw * (1 - (i % 3) * 0.3f), ly = 270 + sinf(a) * rr * 1.25f;
+        float lx = 546 + cosf(a) * rr + sw * (1 - (i % 3) * 0.3f) + sinf(sway * 2.3f + i) * gust * 2.5f, ly = 270 + sinf(a) * rr * 1.25f;
         int k;
         for (k = 1; k < 5; k++)
             blob(546 + (lx - 546) * k / 5.0f, 312 + (ly - 312) * k / 5.0f, 1.6f, 1.6f, tint(70, 100, 56), no, 256);
@@ -828,11 +835,12 @@ static void draw_things(void) {
     blob(546.5f, 312, 25, 5, tint(206, 128, 90), rim, 256);
 
     /* hanging plant */
-    rect(125, 0, 126, 44, tint(90, 74, 58), 256);
-    for (i = 0; i < 16; i++) rect(116 + i / 3, 44 + i, 136 - i / 3, 45 + i, tint(196, 120, 82), 256);
+    float swing = sinf(sway * 0.8f) * (0.3f + gust * 6) + gust * 3;
+    for (i = 0; i < 44; i++) rect(125 + swing * i / 44, i, 126 + swing * i / 44, i + 1, tint(90, 74, 58), 256);
+    for (i = 0; i < 16; i++) rect(116 + swing + i / 3, 44 + i, 136 + swing - i / 3, 45 + i, tint(196, 120, 82), 256);
     for (i = 0; i < 34; i++) {
         int strand = i % 4, k = i / 4;
-        float hx = 112 + strand * 9 + sinf(t_total * 0.8f + k * 0.6f + strand) * k * 0.3f + (hashf(i, 80) - 0.5f) * 6;
+        float hx = 112 + strand * 9 + swing + sinf(sway * 1.3f + k * 0.6f + strand) * k * (0.12f + gust * 0.9f) + gust * k * 1.1f + (hashf(i, 80) - 0.5f) * 6;
         leaf(hx, 46 + k * (8 + strand % 2 * 2), 5, 4, (i % 3) * 10, rim);
     }
 
@@ -868,7 +876,7 @@ static void draw_things(void) {
     blob(326, 384, 9, 3, tint(136, 88, 54), no, 256);
     for (i = 0; i < 40; i++) {
         float k = fmodf(t_total * 0.2f + i / 40.0f, 1.0f);
-        blob(326 + sinf(k * 7 + t_total + i % 2 * 3) * 7 * k, 380 - k * 54, 2 + k * 5, 2 + k * 5,
+        blob(326 + sinf(k * 7 + t_total + i % 2 * 3) * (3 + gust * 8) * k + gust * k * k * 40, 380 - k * (58 - gust * 18), 2 + k * 5, 2 + k * 5,
              rgb(240, 240, 236), no, (int)(30 * (1 - k)));
     }
 
@@ -1011,6 +1019,7 @@ static const float tg_cloud[NWEATHER] = { 0.16f, 0.7f, 0.86f, 1.0f, 0.35f, 0.62f
 static const float tg_rain[NWEATHER]  = { 0, 0, 0.65f, 1.0f, 0, 0 };
 static const float tg_mist[NWEATHER]  = { 0, 0, 0.15f, 0.25f, 0.9f, 0.12f };
 static const float tg_snow[NWEATHER]  = { 0, 0, 0, 0, 0, 1.0f };
+static const float tg_wind[NWEATHER]  = { 0.18f, 0.40f, 0.55f, 1.0f, 0.04f, 0.32f };
 
 static void next_weather_auto(void) {
     static const unsigned char nx[NWEATHER][4] = {
@@ -1034,7 +1043,12 @@ void scene_update(float dt) {
     snow += (tg_snow[weather] - snow) * k;
     /* snow settles over about half a minute and melts more slowly */
     cover = clampf(cover + (weather == SNOW ? dt / 30 : -dt / (rain > 0.3f ? 15 : 60)), 0, 1);
-    cloudx += dt * (5 + rain * 14);
+    wind += (tg_wind[weather] - wind) * k;
+    gust = clampf(wind * (0.45f + 1.1f * vnoise(t_total * 0.45f, 40, 0)), 0, 1.2f);
+    sway += dt * (0.5f + wind * 2.6f);
+    ripple += dt * (0.7f + gust * 4.5f);
+    drift += dt * gust * 70;
+    cloudx = fmodf(cloudx + dt * (1.5f + wind * 18 + gust * 8), 10240.0f);
     wet = clampf(wet + (rain > 0.4f ? dt / 8 : -dt / 40), 0, 1.6f);
     hold -= dt;
     if (hold <= 0) next_weather_auto();
@@ -1051,6 +1065,7 @@ static void relight(void) {
 }
 void scene_set(float h, int w) {
     hour = h; weather = w; cloud = tg_cloud[w]; rain = tg_rain[w]; mist = tg_mist[w]; snow = tg_snow[w];
+    wind = gust = tg_wind[w];
     cover = w == SNOW ? 1 : 0;
     wet = 0;
     hold = 1e9f;
@@ -1072,9 +1087,17 @@ void scene_audio(short *out, int n) {
         lp += (white - lp) * 0.28f;
         lp2 += (white - lp2) * 0.02f;
         brown = brown * 0.995f + white * 0.04f;
-        static float wind = 0;
-        wind += (white * (0.5f + 0.5f * sinf(2 * PI * (clk % (RATE * 7)) / (RATE * 7))) - wind) * 0.035f;
-        float s = wind * snow * 5200 + lp * rain * 2600 + lp2 * 500 + brown * (thunder > 0 ? thunder : 0) * 4200;
+        /* wind: louder and brighter as it rises, muffled by snow */
+        static float g = 0.2f, w1 = 0, w2 = 0, q1 = 0, q2 = 0;
+        g += (gust - g) * 0.0002f;
+        float cut = 0.012f + g * g * 0.07f * (1 - snow * 0.5f);
+        w1 += (white - w1) * cut;
+        w2 += (w1 - w2) * cut;
+        float howl = clampf(g - 0.5f, 0, 0.7f); /* whistling round the eaves */
+        float f = 0.09f + g * 0.09f;
+        q1 += f * q2;
+        q2 += f * (white * 0.02f - q1 - q2 * 0.035f);
+        float s = w2 * (1200 + g * g * 18000) / (0.35f + cut * 12) + q1 * howl * howl * 9000 + lp * rain * 2600 + lp2 * 500 + brown * (thunder > 0 ? thunder : 0) * 4200;
         if (rain > 0.1f && (rnd() & 1023) == 0) s += white * 2500 * rain;
         /* slow pad chords, fading in and out every 9 seconds */
         unsigned int len = RATE * 9, pos = clk % len;
