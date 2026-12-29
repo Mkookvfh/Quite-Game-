@@ -9,6 +9,7 @@
 #include <gsKit.h>
 #include <dmaKit.h>
 #include <gsToolkit.h>
+#include <libcdvd.h>
 #include "scene.h"
 
 extern unsigned char audsrv_irx[];
@@ -16,6 +17,24 @@ extern unsigned int size_audsrv_irx;
 
 static char padbuf[256] __attribute__((aligned(64)));
 static short abuf[2048] __attribute__((aligned(64)));
+
+static int refresh_console_date(void) {
+    sceCdCLOCK clock;
+    int month, day, year;
+    if (!sceCdReadClock(&clock) || clock.stat != 0) {
+        scene_set_real_date(0, 0, 0);
+        return 0;
+    }
+    month = btoi(clock.month & 0x7f);
+    day = btoi(clock.day);
+    year = btoi(clock.year);
+    if (month < 1 || month > 12 || day < 1 || day > 31 || year > 99) {
+        scene_set_real_date(0, 0, 0);
+        return 0;
+    }
+    scene_set_real_date(month, day, 1);
+    return 1;
+}
 
 static int audio_init(void) {
     struct audsrv_fmt_t fmt;
@@ -59,8 +78,11 @@ int main(void) {
     unsigned int repeat_button = 0;
     float repeat_timer = 0.0f, repeat_delay = 0.35f;
     u64 prev;
+    float date_poll = 60.0f;
 
     SifInitRpc(0);
+    sceCdInit(SCECdINIT);
+    refresh_console_date();
     SifLoadModule("rom0:SIO2MAN", 0, NULL);
     SifLoadModule("rom0:PADMAN", 0, NULL);
     padInit(0);
@@ -117,6 +139,7 @@ int main(void) {
             if (hit & PAD_UP) scene_speed(1);
             if (hit & PAD_DOWN) scene_speed(-1);
             if (hit & PAD_TRIANGLE) scene_toggle_clock();
+            if (hit & PAD_L1) scene_cycle_holiday_mode();
             {
                 unsigned int direction = b & (PAD_LEFT | PAD_RIGHT);
                 if (direction) {
@@ -143,6 +166,11 @@ int main(void) {
             }
         }
 
+        date_poll += dt;
+        if (date_poll >= 60.0f) {
+            refresh_console_date();
+            date_poll = 0.0f;
+        }
         scene_update(dt);
         scene_render((unsigned int *)tex.Mem);
         if (sound) audio_pump();

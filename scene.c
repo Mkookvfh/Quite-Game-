@@ -25,6 +25,9 @@ enum { O_SKY, O_FAR, O_MID, O_HILL, O_LAKE, O_SHORE, O_PINE, O_BARK, O_BLOSSOM, 
 
 static float hour = 7.0f, t_total = 0;
 static int speed = 1, show_clock = 1;
+/* 0 = real-date AUTO, 1 = force ON, 2 = force OFF. */
+static int holiday_mode = 0, holiday_date_valid = 0;
+static int holiday_month = 0, holiday_day = 0, holiday_active = 0;
 static const float speeds[4] = { 0.0f, 0.05f, 0.2f, 1.0f };
 static int weather = CLEAR;
 static float cloud = 0.1f, rain = 0, mist = 0, snow = 0, cover = 0, wet = 0;
@@ -56,6 +59,23 @@ static unsigned int audio_rnd(void) {
 }
 static float audio_frnd(void) { return (audio_rnd() & 0xffff) / 65535.0f; }
 static float clampf(float v, float a, float b) { return v < a ? a : v > b ? b : v; }
+static void holiday_refresh(void) {
+    if (holiday_mode == 1) holiday_active = 1;
+    else if (holiday_mode == 2) holiday_active = 0;
+    else holiday_active = holiday_date_valid &&
+        ((holiday_month == 12 && holiday_day >= 1 && holiday_day <= 31) ||
+         (holiday_month == 1 && holiday_day >= 1 && holiday_day <= 6));
+}
+void scene_set_real_date(int month, int day, int valid) {
+    holiday_date_valid = valid && month >= 1 && month <= 12 && day >= 1 && day <= 31;
+    holiday_month = holiday_date_valid ? month : 0;
+    holiday_day = holiday_date_valid ? day : 0;
+    holiday_refresh();
+}
+void scene_cycle_holiday_mode(void) {
+    holiday_mode = (holiday_mode + 1) % 3;
+    holiday_refresh();
+}
 static int clampi(int v) { return v < 0 ? 0 : v > 255 ? 255 : v; }
 static C rgb(int r, int g, int b) { C c = { r, g, b }; return c; }
 static C mix(C a, C b, float t) {
@@ -789,6 +809,43 @@ static void draw_window(void) {
                 if (f > 0) gput(x, y, w, (int)(cover * f * (60 + noise[y & 127][(x * 5) & 511])));
             }
     }
+    /* Snow clings to the outer top and side rails as well as the sill. */
+    {
+        float edge_cover = cover;
+        if (holiday_active && edge_cover < 0.24f) edge_cover = 0.24f;
+        if (edge_cover > 0.01f) {
+            C edge_snow = mix(white, rgb(255, 255, 255), 0.35f);
+            int depth = (int)(2 + edge_cover * 7);
+            for (i = 0; i < depth; i++) {
+                int yy = gt - 5 + i;
+                if (yy >= 0 && yy < H) {
+                    int left = gl - 7 + (int)(vnoise(i * 0.8f, 31, 0) * 3);
+                    int right = gr + 4 - (int)(vnoise(i * 0.8f, 32, 0) * 3);
+                    gput(left, yy, edge_snow, 235);
+                    gput(left + 1, yy, edge_snow, 245);
+                    gput(right, yy, edge_snow, 245);
+                    gput(right + 1, yy, edge_snow, 235);
+                }
+            }
+            for (y = gt - 5; y <= gt + depth; y++) {
+                if (y < 0 || y >= H) continue;
+                for (x = gl - 7; x <= gr + 7; x++) {
+                    int d = (int)(vnoise(x * 0.12f, y * 0.10f, 0) * depth);
+                    if (y <= gt - 5 + d)
+                        gput(x, y, edge_snow, 235);
+                }
+            }
+        }
+    }
+    /* Gentle snowfall drifting across the glass in holiday mode. */
+    if (holiday_active) {
+        for (i = 0; i < 26; i++) {
+            int fx = gl + 5 + (int)(hashf(i, 81) * (gr - gl - 10));
+            int fy = gt + 5 + (int)(fmodf(hashf(i, 82) * wh + t_total * (5 + i % 4), wh - 10));
+            if (fx >= gl && fx <= gr && fy >= gt && fy <= gb && isglass[fy][fx])
+                gput(fx, fy, rgb(248, 250, 255), 125 + (int)(30 * sinf(t_total + i)));
+        }
+    }
     if (flash > 0.01f)
         for (y = gt; y <= gb; y++)
             for (x = gl; x <= gr; x++) gput(x, y, rgb(228, 234, 255), (int)(flash * 150));
@@ -919,7 +976,62 @@ static void draw_things(void) {
         float y = 54 + fabsf(sinf(i * PI / 4.2f)) * 12;
         float tw = 0.8f + 0.2f * sinf(t_total * 1.1f + i * 1.7f);
         rect(x, y - 3, x + 2, y, tint(70, 56, 44), 256);
-        blob(x + 1, y + 2, 2.6f, 3.2f, mix(tint(210, 190, 150), rgb(255, 224, 150), (0.25f + 0.75f * E.lamp) * tw), no, 256);
+        C bulb = holiday_active
+            ? (i % 3 == 0 ? rgb(255, 76, 68) : i % 3 == 1 ? rgb(92, 218, 132) : rgb(255, 220, 126))
+            : mix(tint(210, 190, 150), rgb(255, 224, 150), (0.25f + 0.75f * E.lamp) * tw);
+        if (holiday_active) {
+            blob(x - 3, y - 4, 4.0f, 2.0f, tint(42, 112, 64), no, 230);
+            blob(x + 5, y - 4, 4.0f, 2.0f, tint(42, 112, 64), no, 230);
+        }
+        blob(x + 1, y + 2, 2.6f, 3.2f, bulb, no, 256);
+    }
+
+    if (holiday_active) {
+        /* Compact Christmas tree in the left corner. */
+        rect(176, 336, 184, 360, tint(112, 72, 45), 256);
+        for (i = 0; i < 76; i++) {
+            float q = i / 75.0f;
+            float hw = 4.0f + q * 39.0f;
+            int yy = 214 + (int)(q * 122.0f);
+            C green = mix(rgb(38, 118, 76), rgb(18, 70, 48), q * 0.65f);
+            rect(180 - hw, yy, 180 + hw, yy + 2, tint(green.r, green.g, green.b), 256);
+        }
+        for (i = 0; i < 9; i++) {
+            float q = (i + 1) / 10.0f;
+            float hw = 4.0f + q * 36.0f;
+            int yy = 214 + (int)(q * 122.0f);
+            blob(180, yy + 2, hw * 0.88f, 1.8f, rgb(238, 246, 250), no, 210);
+        }
+        blob(180, 205, 5, 5, rgb(255, 218, 112), no, 256);
+        rect(179, 196, 181, 214, rgb(255, 226, 142), 230);
+        rect(171, 204, 189, 206, rgb(255, 226, 142), 230);
+        blob(166, 266, 3.4f, 3.4f, rgb(226, 58, 62), no, 256);
+        blob(194, 282, 3.4f, 3.4f, rgb(255, 210, 92), no, 256);
+        blob(174, 311, 3.4f, 3.4f, rgb(80, 164, 224), no, 256);
+        blob(202, 323, 3.4f, 3.4f, rgb(226, 58, 62), no, 256);
+
+        /* Wreath and stockings on the wall beside the window. */
+        for (i = 0; i < 20; i++) {
+            float a = i * 6.2831853f / 20.0f;
+            blob(558 + cosf(a) * 15, 126 + sinf(a) * 15, 5.2f, 5.2f,
+                 tint(28, 108 + (i % 3) * 8, 58), no, 245);
+        }
+        blob(558, 126, 5, 5, rgb(180, 42, 48), no, 256);
+        blob(565, 120, 3, 3, rgb(230, 190, 88), no, 256);
+        rect(504, 204, 519, 228, tint(170, 52, 54), 256);
+        blob(511, 230, 7, 7, tint(170, 52, 54), no, 256);
+        rect(501, 201, 522, 206, rgb(238, 226, 204), 256);
+        rect(531, 204, 546, 228, tint(42, 112, 70), 256);
+        blob(538, 230, 7, 7, tint(42, 112, 70), no, 256);
+        rect(528, 201, 549, 206, rgb(238, 226, 204), 256);
+
+        /* Wrapped gifts beside the tree. */
+        rect(130, 337, 151, 355, rgb(178, 52, 58), 256);
+        rect(139, 337, 142, 355, rgb(244, 214, 128), 256);
+        rect(126, 334, 155, 339, rgb(226, 190, 104), 256);
+        rect(205, 340, 226, 356, rgb(54, 112, 78), 256);
+        rect(214, 340, 217, 356, rgb(244, 214, 128), 256);
+        rect(201, 337, 230, 342, rgb(226, 190, 104), 256);
     }
 }
 
