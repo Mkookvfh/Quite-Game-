@@ -969,6 +969,8 @@ static void draw_things(void) {
              k > 0.85f ? cream : (i / 6) % 2 ? dk : fur, no, 256);
     }
 
+    blob(412, 397, 9, 5, cream, no, 256);
+
     /* string lights along the curtain rod */
     for (i = 0; i < 22; i++) {
         float x = 128 + i * 18.3f;
