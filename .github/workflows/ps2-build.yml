@@ -33,7 +33,7 @@ jobs:
             --volume "${{ github.workspace }}:/src" \
             --workdir /src \
             ps2dev/ps2dev:latest \
-            sh -lc 'apk add --no-cache make && make clean && make'
+            sh -lc 'apk add --no-cache make && export PATH="$PS2DEV/ee/bin:$PS2DEV/bin:$PS2DEV/iop/bin:$PS2DEV/dvp/bin:$PS2SDK/bin:$PATH" && command -v mips64r5900el-ps2-elf-gcc && make clean && make'
 
       - name: Verify ELF output
         run: |
