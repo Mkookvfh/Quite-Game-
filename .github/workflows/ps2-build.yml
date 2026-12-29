@@ -33,7 +33,7 @@ jobs:
             --volume "${{ github.workspace }}:/src" \
             --workdir /src \
             ps2dev/ps2dev:latest \
-            sh -lc 'make clean && make'
+            sh -lc 'apk add --no-cache make && make clean && make'
 
       - name: Verify ELF output
         run: |
